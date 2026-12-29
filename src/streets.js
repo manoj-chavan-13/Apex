@@ -119,10 +119,7 @@ function cityKit({put,box,cyl,cone,steel,white,wood,oxide,slate,concrete,panes,o
         let u=k*(e.w+.22),l=at(e,j,u);
         local(l)(concrete,0,.52,0,.42,1.25,4.25,box,0,-rise);
         local(l)(amber,0,.8,0,.44,.13,.46);
-        for(let v=-2;v<2;v+=1){
-          let g=at(e,j+v,u);
-          solid(g.x,g.z,.29,.38,'Guardrail');
-        }
+        solidRail(at(e,j-2,u),at(e,j+2,u),.23);
       }
     }
   }
@@ -134,20 +131,22 @@ function cityKit({put,box,cyl,cone,steel,white,wood,oxide,slate,concrete,panes,o
       let q=at(e,s),b=local(q);
       if(!hasClearance(q,e,10))continue;
       let slope=-Math.atan2(sample(e,s+2).y-sample(e,s-2).y,4);
-      b(concrete,0,.27,0,.46,.66,4.15,box,0,slope);
-      b(s%8?white:tar,0,.58,0,.32,.23,4.13,box,0,slope);
-      if(s%16===0)b(amber,0,.76,0,.15,.16,.13);
-      for(let k=-2;k<2;k++){
-        let v=sample(e,s+k);
-        solid(v.x,v.z,.28,.28,'Median');
-      }
+      b(concrete,0,.061,0,1.12,.22,4.075,box,0,slope);
+      b(turf,0,.185,0,.91,.06,4.055,box,0,slope);
+      if(s%32===0&&river(q.x,q.z)>25&&!e.viaduct){
+        const h=6+2*sin(s);
+        b(wood,0,h*.5,0,.34,h,.34,rebar);
+        fronds(q.x,q.y+h,q.z,h);
+        solid(q.x,q.z,.23,.23,"Palm");
+      } else if(s%12===0)b(amber,0,.32,0,.13,.16,.13);
+      solidRail(sample(e,s-2),sample(e,s+2),.52,'Median');
     }
   }
   for(let [i,e] of edges.entries()){
     if(e.span)span(e);
     if(e.toll)toll(e);
     if(e.viaduct)viaduct(e);
-    if((id===10&&[2,3,4,27].includes(i))||(id===3&&i===2))median(e);
+    if(id===0&&e.w>8)median(e);
     if(id===10&&e.limit<=60){
       if(points[e.a].links.length>=3)crossing(e,false);
       if(points[e.b].links.length>=3)crossing(e,true);
@@ -165,174 +164,9 @@ function cityKit({put,box,cyl,cone,steel,white,wood,oxide,slate,concrete,panes,o
       }
     }
   }
-  const panelGeo=new T.BoxGeometry();
-  function storefront(p,a,name,ink){
-    let b=local(p,a);
-    b(panes,0,1.6,6.08,8,3.18,.14);
-    for(let j=-2;j<=2;j++)b(steel,j*2,1.6,6.19,.085,3.2,.1);
-    b(steel,0,3.74,6.57,8.42,1.1,.37);
-    b(placard(name,ink),0,3.74,6.79,8.25,1.03,1,blade);
-    for(let k=0;k<10;k++)b(k%2?white:oxide,k*.81-3.64,3.01,6.94,.815,.12,1.65,box,0,.22);
-    for(let k of [-1,1]){
-      b(cream,4.68*k,2.25,6.02,.67,4.56,.52);
-      b(lamp,3.8*k,2.69,6.36,.34,.13,.31);
-    }
-  }
-  const shops=[
-    ['駅前食堂','東京書店','珈琲店','中央ホテル','青空電気'],['SURF SUPPLY','BAY DINER','POINT INN'],
-    ['BÄCKEREI','BERGHAUS','ALPENHOTEL'],['مقهى الرمال','WADI MARKET','فندق الواحة'],
-    ['SEED & GRAIN','MILL HOUSE'],['LODGE  68°','FJORD CAFÉ'],['PORT MARKET','PACIFIC DIVE'],
-    ['FREIGHT DEPOT','PIER TOOLS'],['PANETTERIA','CASA ALTA'],['PIT SERVICE','TRACKSIDE'],
-    ['सह्याद्री चहा','हॉटेल विसावा','जनरल स्टोअर्स','नाश्ता केंद्र','अन्नपूर्णा भोजनालय','दूध डेअरी']
-  ][id];
-  function shopRow(x,z,a,i,high=false){
-    if(!reserve(x,z,10.7)) return;
-    let p={x,z,y:land(x,z)},b=local(p,a),h=high?14+((i*19)%23):4.4+(i%3)*3.1;
-    let floors=max(1,Math.floor(h/3.4)),w=11+i%4;
-    b(concrete,0,-.87,0,w+.42,2.06,12.44);
-    for(let f=0;f<floors;f++){
-      let y=(f+.5)*h/floors;
-      b(facades[i%5],0,y,0,w,h/floors,12,panelGeo);
-      if(f && f%2){
-        b(cream,0,y-1.5,6.57,w*.76,.2,1.3);
-        b(panes,0,y-1,7.13,w*.74,.86,.12);
-        b(stainless,0,y-.57,7.17,w*.76,.054,.14);
-      }
-    }
-    storefront(p,a,shops[i%shops.length],['#9c4726','#116459','#17406a'][i%3]);
-    b(chalk,0,h,0,w+.42,.23,12.44);b(concrete,1,h+.89,-2,4,2,3.66);
-    if(id===10){
-      b(tar,-3,h+1,-1.5,1.78,2,1.78,cyl);
-      for(let n=0;n<5;n++)b(steel,-3,h+.2+n*.34,-1.5,1.83,.06,1.83,cyl);
-      b(stainless,-3,h+2,-1.5,1,.2,1,cyl);
-    }
-    solid(x,z,w*.48,6,'Building');
-  }
-  function apartment(x,z,t,n){
-    if(!reserve(x,z,16))return;
-    let h=3.15*n,p={x,z,y:land(x,z)},b=local(p,0);
-    b(concrete,0,-1.49,0,20,3.43,17);
-    let face=facades[t%5];
-    for(let j=0;j<n;j++){
-      let y=j*3.15;
-      b(face,0,y+1.575,0,18,3.16,15);
-      b(cream,0,y,0,19.13,.24,16.54);
-      if(j%2===0)for(let k of [-1,1]){
-        b(panes,k*5.7,y+.61,8.19,5.18,1.05,.16);
-        b(white,k*5.7,y+1.14,8.22,5.2,.074,.19);
-      }
-    }
-    for(let u of [-9,-2,2,9])b(t%2?white:chalk,u,h/2,0,.6,h+1.3,16.22);
-    b(slate,0,h+.32,0,19.8,.64,17);
-    b(chalk,-2,h+1.42,-1,9,3,9);
-    b(steel,3,h+4,-1,.16,8,.16,cyl);
-    b(oxide,3,h+8,-1,.35,.31,.35);
-    solid(x,z,9.4,8.22,'Building');
-  }
-  if(id===10){
-    direction(edges[0],95,'वांद्रे   ↑   Bandra|सागरी सेतू   •   SEA LINK','पुणे   ↑   Pune|Keep left   •   डावीकडे चला');
-    direction(edges[1],405,'खालापूर    ↑|Khalapur','लोणावळा    ↑|Lonavala');
-    direction(edges[2],83,'सावधान  •  टोल नाका|TOLL PLAZA','धीरे चलें   •   SLOW|SPEED   40');
-    direction(edges[3],488,'पुणे    ↑   PUNE|द्रुतगती मार्ग','तळेगाव   ↑|Talegaon');
-    for(let i of [0,1,4,5,10,11,12,13,14,15,16,17,18,19,24,26,27]){
-      let e=edges[i];for(let s=49,j=i;s<e.length-50;s+=43,j++){
-        let k=j%2?1:-1,p=sample(e,s,k*(e.w+17));
-        if(p.x< -610||p.x>1350){
-          if(j%3===1||i===14||i===11)shopRow(p.x,p.z,p.ang+k*PI/2,j,j%4===1);
-          else{
-            let q=sample(e,s,k*(e.w+37+(j%3)*22));
-            apartment(q.x,q.z,j,6+j%22);
-          }
-        }
-      }
-    }
-    for(let i of [6,7,8,9,21,22,23,28,31,32,33]){
-      let e=edges[i];
-      for(let j=0;j<3;j++){
-        let k=j%2?1:-1,p=sample(e,105+j*33,k*(e.w+21));
-        shopRow(p.x,p.z,p.ang+k*PI/2,i+j);
-      }
-    }
-    for(let i of [5,7,14,16,19]){
-      let p=points[i];
-      precinct(p.x+64,p.z-55,10,(b,h)=>{
-        for(let j=0;j<6;j++){
-          let x=3.1*cos(j*PI/3),z=3.1*sin(j*PI/3);
-          b(concrete,x,5.7,z,.61,15,.61,cyl);h(x,z,.32,.32);
-        }
-        for(let j=1;j<4;j++)b(concrete,0,3.55*j,0,7.35,.35,7.35,cyl);
-        b(chalk,0,14,0,10,5,10,cyl);b(indigo,0,14.6,0,10.1,.5,10.1,cyl);
-        b(steel,0,16.67,0,10.5,.4,10.5,cyl);
-      });
-    }
-    const cane=material(0x698236),crop=new T.ConeGeometry(.5,1,5);sway(cane,.095);
-    for(let i of [6,7,29,30,31,32,33]){
-      let e=edges[i];
-      for(let j=0;j<6;j++){
-        let p=sample(e,(j+.5)*e.length/6,(j%2?1:-1)*54);
-        if(!reserve(p.x,p.z,23))continue;
-        for(let k=-10;k<=10;k++)for(let l=-9;l<=9;l++){
-          let x=p.x+k*1.74,z=p.z+l*1.7+.34*sin(k),y=land(x,z),h=2.16+.65*rand();
-          put(k%3?cane:turf,x,y+h*.42,z,1.59,h,1.37,crop,k*.33,.2);
-        }
-      }
-    }
-    for(let j=0;j<11;j++){
-      const q=sample(edges[22],edges[22].length*(.04+j*.087),j%2?120:-136);
-      if(near(q.x,q.z).d>83)cliff(q.x,q.z,58,62+rand()*74,0x554c40,j*3);
-    }
-  }else if(id===0){
-    direction(edges[0],127,'新宿   ↑   Shinjuku|首都高速','銀座   ↑   Ginza|都心環状線');
-    direction(edges[1],92,'芝公園  ↑  Shiba|トンネル','東京駅  ↑|Tokyo Station');
-    for(let j=0;j<115;j++)apartment(1800*rand()-900,1650*rand()-1030,j,8+j%32);
-  }else if(id===1){
-    direction(edges[0],148,'NORTH   1|Pacific Coast','Bay Vista  ↑|Point Reyes');
-  }else if(id===2){
-    direction(edges[1],178,'Grimselpass   ↑|PASSSTRASSE','Tunnel   ↑|Licht einschalten');
-  }else if(id===3){
-    direction(edges[0],273,'دبي    ↑    DUBAI|E 66','حتا    ↑    HATTA|E 44');
-    for(let j=0;j<19;j++)apartment(124+(j%4)*43,-460+99*Math.floor(j/4),j,7+j%9);
-  }
-  // Canopy rows along humid coasts. Individual foliage batches share the blade mesh.
-  if([1,6,10,3].includes(id))for(let i of (id===10?[0,1,10,11,12,14,15]:[0,1,8])){
-    let e=edges[i];for(let s=24;s<e.length;s+=24){
-      const p=sample(e,s,(s%48?1:-1)*(e.w+5+rand()*7));
-      if(near(p.x,p.z).d<e.w+4||river(p.x,p.z)<22)continue;
-      let y=land(p.x,p.z),h=6+5*rand();
-      put(wood,p.x,y+h*.47,p.z,.48,h*1.08,.48,cyl);
-      fronds(p.x,y+h,p.z,h);solid(p.x,p.z,.23,.23,'Palm');
-    }
-  }
-  if(id!==10 && id!==9)for(let i=0;i<min(14,edges.length);i++){
-    let e=edges[i],k=i%2?1:-1;
-    let q=sample(e,72,k*(e.w+17));shopRow(q.x,q.z,q.ang+k*PI/2,i,id===0);
-  }
-  // A spillway cut into a natural basalt wall. Water streaks flow in world time.
-  if([10,2,6,4].includes(id)){
-    const sprays=tex(c=>{
-      c.clearRect(0,0,512,512);
-      for(let j=0;j<520;j++){
-        let x=rand()*512,y=rand()*512;
-        c.fillStyle='rgba(230,248,255,'+(.05+rand()*.48)+')';
-        for(let k of [-512,0])c.fillRect(x,y+k,1+rand()*6,36+rand()*192);
-      }
-    },2,4);
-    let falling=new T.MeshBasicMaterial({map:sprays,transparent:true,depthWrite:false,opacity:.8,side:T.DoubleSide});
-    let e=edges[id===10?22:1];
-    for(let j=0;j<2;j++){
-      let s=j===0?112:212,q=sample(e,s,52);
-      if(!reserve(q.x,q.z,24))continue;
-      let y=land(q.x,q.z),a=q.ang+PI/2,b=local({...q,y},a);
-      cliff(q.x,q.z,19,76,0x544f47,1+j);
-      for(let k=-3;k<=3;k++)b(falling,k*1.13,18,16+cos(k),1.67,40+7*cos(k),1,blade,0,.23);
-      b(leaf,0,1.25,16,13,2.3,6,cyl);b(concrete,0,1.38,7,13,2,16);solid(q.x,q.z,12,12,'Rock');
-    }
-    return ()=>{sprays.offset.y=flowTime.value*.45};
-  }
-  return ()=>{};
+  return {placard,local};
 }
 
-// Real-size strata and talus. UV checks come from the normal-mapped earth material.
 function terrainFinish(m){
   m.onBeforeCompile=shader=>{
     const biome=id===3?'vec3(.41,.235,.131)':id===5?'vec3(.44,.5,.54)':id===10?'vec3(.108,.088,.073)':'vec3(.21,.184,.157)';
@@ -355,15 +189,33 @@ function terrainFinish(m){
   m.customProgramCacheKey=()=>'strata'+id;
 }
 function facadeFinish(m,i){
-  // Window masks leave the opaque mullions rough. A light-dependent pane changes with view.
+  // Stable per-floor lighting and recessed panes. Instance position supplies
+  // the variation so a building remains unchanged when its cell streams back.
   m.onBeforeCompile=sh=>{
-    sh.fragmentShader=sh.fragmentShader.replace('#include <roughnessmap_fragment>',`
+    sh.vertexShader='varying float floorSeed;\n'+sh.vertexShader.replace('#include <begin_vertex>',`
+      #include <begin_vertex>
+      floorSeed=0.;
+      #ifdef USE_INSTANCING
+        float floors=max(1.,floor(length(instanceMatrix[1].xyz)/3.35+.5));
+        vUv.y*=floors;
+        floorSeed=fract(dot(instanceMatrix[3].xyz,vec3(.00637,.24377,.0581)));
+      #endif
+    `);
+    sh.fragmentShader='varying float floorSeed;\n'+sh.fragmentShader.replace('#include <roughnessmap_fragment>',`
       #include <roughnessmap_fragment>
+      float floorT=fract(vUv.y);
       float paneX=fract(vUv.x*5.);
-      float paneMask=step(.09,paneX)*step(paneX,.91)*step(.217,vUv.y)*step(vUv.y,.89);
+      float paneMask=step(.09,paneX)*step(paneX,.91)*step(.217,floorT)*step(floorT,.89);
+      float room=fract(floorSeed*37.37+floor(vUv.x*5.)*.477+floor(vUv.y)*.643);
+      float blinds=1.-.21*step(.52,room)*smoothstep(.13,.64,floorT);
+      float shade=1.-.25*smoothstep(.74,.92,floorT);
       float glare=pow(clamp(1.-abs(dot(normalize(vViewPosition),normalize(vNormal))),0.,1.),3.);
-      diffuseColor.rgb+=vec3(.084,.121,.15)*glare*paneMask;
-      roughnessFactor=mix(roughnessFactor,.19,paneMask);
+      diffuseColor.rgb*=mix(.94+.13*floorSeed,blinds*shade*(.57+.56*room),paneMask);
+      diffuseColor.rgb+=vec3(.067,.092,.127)*glare*paneMask;
+      roughnessFactor=mix(.78,.137+.068*room,paneMask);
+    `).replace('#include <emissivemap_fragment>',`
+      #include <emissivemap_fragment>
+      totalEmissiveRadiance*=mix(.038,1.24,smoothstep(.32,.72,room))*blinds;
     `);
   };
   m.customProgramCacheKey=()=>'architecturalGlass';
@@ -380,3 +232,4 @@ function calmTraffic({put,box,amber,tar}){
 }
 
 ;
+

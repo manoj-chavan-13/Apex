@@ -123,9 +123,9 @@ const baseStyle = () => ({
   style = (i) =>
     (save.styles[i] ??= {
       ...baseStyle(),
-      wing: +[7, 8].includes(i),
+      wing: +[0,3,7,8].includes(i),rims:i===3?1:i===0?3:0,tint:i===3?1:0,
       stripes: +[1, 7, 8].includes(i),
-      kit: +[3, 6, 8].includes(i),
+      kit: +[0,3, 6, 8].includes(i),
     }),
   spec = (i) =>
     Array.from(
@@ -169,7 +169,7 @@ function park() {
       damage,
       engine,
       suspension,
-      align: player.align,
+      align: player.align,grime:player.grime||0,
       crush: player.crush?.slice(),
       corners:player.corners?.slice(),dents:player.dents?.map(d=>({...d})),
       temperature:player.temperature,coolant:player.coolant,hydraulic:player.hydraulic,crackAt:player.crackAt,
@@ -306,7 +306,7 @@ function uiStudio(head) {
           +btn(displayPanels.hood?"Close hood":"Open hood","articulate","hood",displayPanels.hood?"on":"")+'</div>'+
         [
           ["finish", "Finish", finishes],
-          ["rims", "Wheels", ["Alloy", "Graphite", "Bronze"]],
+          ["rims", "Wheels", ["Alloy", "Graphite", "Bronze", "Rosso"]],
           ["spokes", "Five-spoke rims"],
           ["number", "Race number"],
           ["tint", "Glass", ["Smoke", "Dark", "Light"]],
@@ -416,11 +416,11 @@ function prep(mode, target) {
   return path;
 }
 function goalsFor(m, t) {
-  if(id===10){
-    if(m===13)return [18,13,11,19,16,6];
-    if(m===4)return [1,2,10,11,13];
-    if(m===6)return [1,2,10,3,4,5,6,19,7,8,14,0];
-    if(m===9)return [18,13,11,10];
+  if(m===13)return id===4?[1,15,16,17,6]:id===10?[18,13,12,14,17]:[6,15,16,24,23];
+  if(m===6)return id===10?[1,14,17,10,11,12,13,0,4,3,19,5,6,7,8,9,15,2,1,0]:
+     id===4?[1,15,16,7,8,9,10,11,12,0]:[1,2,11,20,21,22,19,18,17,16,24,23,0];
+  if((m===2||m===12||m===18)&&id===0){
+    const lap=[1,4,5,0];return m===12?[...lap,...lap]:lap;
   }
   if (m === 18) return [1, 2, 3, 4, 0];
   if (m === 19) return [1];
@@ -619,7 +619,7 @@ function handleExtra(a, n) {
     case "style":
       s[n] =
         ((s[n] || 0) + 1) %
-        (["aero", "compound"].includes(n)
+        (["aero", "compound","rims"].includes(n)
           ? 4
           : [
                 "ride",
@@ -686,3 +686,4 @@ function handleExtra(a, n) {
 }
 
 ;
+

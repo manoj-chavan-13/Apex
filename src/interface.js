@@ -13,8 +13,13 @@ const regionAdvice = [
   "Supercar",
   "Rally · Rain tyres",
 ];
+const scenicRoutes={
+  0:[["Palm Esplanade",0,2],["Festival Causeway",8,9]],
+  4:[["Alpine meadow",0,1],["River ford",15,16]],
+  10:[["Market road",0,1],["Hillside villas",14,19]]
+};
 function inspectRegion(i) {
-  if(i===10&&!trackStills[10])regionCover();
+  
   const previous = [
     id,
     map,
@@ -45,6 +50,7 @@ function inspectRegion(i) {
     survey = {
       i,
       paths,
+      routes:points.map((a)=>points.map((b)=>route(a.i,b.i,save.scenic).map(r=>r.e.ordinal))),
       geometry,
       coords,
       bound,
@@ -100,11 +106,11 @@ function selectBox(name, label, items, pick, offset = 0) {
   );
 }
 function showAtlas(head) {
-  if(!trackStills[10])regionCover();
+  
   if (!survey) inspectRegion(id);
   let s = survey,
     i = s.i,
-    list = s.paths[s.event],
+    list = s.event?s.paths[s.event]:(s.routes[s.spawn][s.goal]||[]),
     m = maps[i],
     modeNames = modes.slice();
   modeNames[17] = signature[i].name;
@@ -118,22 +124,18 @@ function showAtlas(head) {
         (j === i ? "picked" : "") +
         '"><img alt="" src="' +
         trackStills[j] +
-        '"><strong>' +
-        seq(j + 1) +
-        "　" +
-        m[0] +
+        '"><strong><small>' +
+        seq(destinationKeys.indexOf(j)+1) + "　/　"+m[1]+"</small>" + m[0] +
         "</strong></button>",
     )
     .join("");
   ui.innerHTML =
     head +
     '<div class="tourBoard"><div class="vista"><em>DESTINATION　 /　 ' +
-    seq(i + 1) +
-    "　 " +
-    m[1] +
+    seq(destinationKeys.indexOf(i)+1)+"　 "+m[1] +
     "</em><h1>" +
     m[0] +
-    "</h1><p>" +
+    "</h1><p>"+destinationCopy[i]+"</p><p>" +
     s.regionKm.toFixed(1) +
     " km of roads　 /　 " +
     s.places.length +
@@ -162,8 +164,9 @@ function showAtlas(head) {
       : selectBox("spawn", "Start", s.places, s.spawn) +
         selectBox("goal", "GPS", ["No waypoint", ...s.places], s.goal, -1)) +
     "</div>" +
+    (s.event?"":'<div class="quickRoute">'+scenicRoutes[i].map(([name,a,b],n)=>btn(name,"scenicPair",n,s.spawn===a&&s.goal===b?"on":"")).join("")+"</div>")+
     btn(
-      s.event ? "Prepare event　→" : "Start free drive　→",
+      s.event ? "Prepare event　→" : "Enter map　→",
       "depart",
       "",
       "go",
@@ -196,11 +199,11 @@ function paintSurvey() {
   c.save();
   c.translate(330, 285);
   c.rotate(s.angle);
-  let paths = s.paths[s.event];
+  let paths = s.event?s.paths[s.event]:(s.routes[s.spawn][s.goal]||[]);
   for (let pass of [0, 1])
     s.geometry.forEach((l, i) => {
       if (+paths.includes(i) !== pass) return;
-      c.strokeStyle = pass ? "#dcff57" : "#99b2c2";
+      c.strokeStyle = pass ? "#ffc974" : "#bcd6df";
       c.lineWidth = pass ? 7 : 3;
       c.beginPath();
       for (let [x, z] of l) c.lineTo(x * scale, z * scale);
@@ -253,11 +256,12 @@ async function depart() {
   }
   resumeWorld = false;
   start(0);
-  let e = points[s.spawn].links[0],
+  const initialLeg=s.routes[s.spawn]?.[s.goal]?.[0];
+  let e = edges[initialLeg]||points[s.spawn].links[0],
     q = pathPosition(
       { e, dir: e.a === s.spawn ? 1 : -1 },
-      s.spawn === 0 ? 38 : 13,
-      1.7,
+      s.spawn === 0 ? 38 : 22,
+      1.96*laneHand(),
     );
   Object.assign(player, q);
   traffic = traffic.filter((a) => dist(a, player) > 32);
@@ -361,9 +365,10 @@ function showcaseRail(i) {
       )
       .join("") +
     '</div><div class="carousel">' +
-    cars
-      .map((v, j) =>
-        btn(
+    [0,3,...cars.map((v,j)=>j).filter(j=>j!==0&&j!==3)]
+      .map(j => {
+        const v=cars[j];
+        return btn(
           '<div class="modelLabel">' +
             v[0] +
             "<span>" +
@@ -374,8 +379,8 @@ function showcaseRail(i) {
           "model",
           j,
           i === j ? "current" : "",
-        ),
-      )
+        );
+      })
       .join("") +
     "</div></div>"
   );
@@ -394,7 +399,7 @@ function pauseDeck(g, p) {
     btn("Resume <span>ESC</span>", "page", "drive", "go") +
     fullButton() +
     btn("Restart " + (g.mode ? "event" : "drive"), "retry") +
-    btn("Change vehicle", "page", "swap") +
+    btn("Change vehicle", "page", "swap") +btn("Change map","destinations") +
     btn("World map <span>M</span>", "page", "gps") +
     btn("Photo mode", "page", "photo") +
     replayButton() +
@@ -516,10 +521,10 @@ function finishDeck(g, p) {
     btn("Continue", "resultContinue", "", g.won ? "go" : "") +
     replayButton() +
     (wreck ? btn("Repair & free roam", "rebuild") : "") +
-    (g.won && g.mode === 17 && save.series.length < 11
+    (g.won && g.mode === 17 && save.series.length < 3
       ? btn("Next stage", "stage", tourOrder[save.series.length])
       : "") +
-    btn("Garage", "endgarage") +
+    btn("Garage", "endgarage") +btn("Change map","destinations")+
     btn("Main menu", "quit") +
     "</div></div>" +
     '<div class="stamp">' +
@@ -539,7 +544,7 @@ function career() {
   return (
     "<em>Career　 /　 " +
     save.series.length +
-    ' of 11</em><h2>Summit tour</h2><p>Win each local challenge in order to open the next stage and receive 500 CR and 220 XP. Stage 3 awards the Terra RS and stage 10 awards the Astra HX. The Maharashtra finale awards the Sahyadri S and an extra 1,500 CR.</p><div class="stages">' +
+    ' of 3</em><h2>Summit tour</h2><p>Win each local challenge in order to open the next stage and receive 500 CR and 220 XP. Stage 1 awards the Terra RS and stage 2 awards the Astra HX. The Maharashtra finale awards the Sahyadri S and an extra 1,500 CR.</p><div class="stages">' +
     tourOrder
       .map((j, k) => {
         let unlocked = k <= save.series.length,
@@ -567,7 +572,7 @@ function career() {
 function profilePanel() {
   let records = Object.entries(save.bestTimes)
     .map(([k, v]) => {
-      let [a, b] = k.split("-").map(Number);
+      let [a,b]=k.split("-").map(Number);if(!maps[a])return "";
       return (
         '<div class="line"><span>' +
         maps[a][0] +
@@ -621,7 +626,7 @@ function profilePanel() {
       "go",
       save.login === today(),
     ) +
-    btn("Summit tour　" + save.series.length + " / 11", "page", "tour") +
+    btn("Summit tour　" + save.series.length + " / 3", "page", "tour") +
     "</div><p>First daily win　 /　 " +
     (save.day === today() ? "Claimed" : "150 CR & 65 XP") +
     '　·　 Each new level earns 250 CR.</p><h2>Achievements</h2><div class="awards">' +
@@ -960,7 +965,7 @@ function drawUI() {
               "Scenery & terrain",
               "Shadows",
               "Draw distance",
-              "Reflections",
+              "Vehicle & water reflections",
               "Ambient occlusion",
               "Post-processing",
             ][i] +
@@ -1218,3 +1223,4 @@ function hud() {
 }
 
 ;
+

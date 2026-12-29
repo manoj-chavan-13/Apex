@@ -35,7 +35,7 @@ const defaultPro = {
 function migratePro(d, raw) {
   let v = raw.pro || {};
   d.pro = { ...defaultPro };
-  d.version = 4;
+  d.version = 5;
   for (let [k, value] of Object.entries(defaultPro)) {
     if (typeof value === "boolean") {
       if (typeof v[k] === "boolean") d.pro[k] = v[k];
@@ -129,6 +129,9 @@ function updateWeather(dt, init = false) {
     s.bolt = 5;
     s.flash = 0;
   }
+  // Rainfall responds quickly. Standing water drains after the rain stops.
+  const fall=s.water>(s.film||0)?1.12:id===3?.113:.046;
+  s.film=init||s.film==null?s.water:mix(s.film,s.water,-Math.expm1(-dt*fall));
   s.flash = max(0, s.flash - dt * 4.2);
   if (s.storm > 0.45 && (s.bolt -= dt) < 0) {
     s.bolt = 6 + Math.random() * 13;
@@ -187,7 +190,7 @@ const poseKeys=[
     "wheelSteer",
     "yawRate",
     "spin",
-  "phase0","phase1","phase2","phase3","strut0","strut1","strut2","strut3","ax","ay","sideSlip","shift"
+  "grime","tyreSpray","scrub","jolt","phase0","phase1","phase2","phase3","strut0","strut1","strut2","strut3","ax","ay","sideSlip","shift"
 ];
 function pose(p,v={}){
   for(let k of poseKeys)v[k]=p[k]||0;
@@ -284,7 +287,7 @@ function exportFrame() {
 }
 
 const carFrames = new Map(),
-  tourOrder = [1, 2, 6, 9, 4, 8, 3, 7, 5, 0, 10],
+  tourOrder = destinationKeys,
   capacity = (i) =>
     [100, 123, 89, 106, 114, 102, 135, 94, 115, 85, 78][i] + spec(i)[4] * 7 + spec(i)[9]*14;
 const goodName = (x) =>
@@ -399,6 +402,12 @@ function normalizeSave(raw) {
     ],
     whole = (v, n = 1e9) => Math.floor(num(v, n));
   raw = obj(raw);
+  if(raw.worldSet!=="ridge5"){
+    raw={...raw,worldSet:"ridge5",lastMap:0,seen:{},tokens:{},conditions:{},parking:{},
+      bestTimes:{},laps:{},series:[],standings:[],badges:(Array.isArray(raw.badges)?raw.badges:[]).filter(n=>n!==7&&n!==4),
+      paint:{...raw.paint,0:"#e8edf5",3:"#f7f6f2"},styles:{...raw.styles,0:undefined,3:undefined}};
+  }
+  d.worldSet="ridge5";
   for (let k of [
     "xp",
     "coins",
@@ -411,8 +420,8 @@ function normalizeSave(raw) {
   ])
     d[k] = whole(raw[k]);
   d.lastMap =
-    Number.isInteger(raw.lastMap) && maps[raw.lastMap] ? raw.lastMap : 10;
-  d.own = list([0, ...list(raw.own, cars.length)], cars.length);
+    Number.isInteger(raw.lastMap) && maps[raw.lastMap] ? raw.lastMap : 0;
+  d.own = list([0, 3, 4, 5, ...list(raw.own, cars.length)], cars.length);
   d.car = d.own.includes(raw.car) ? raw.car : 0;
   d.touch = whole(raw.touch, 2);
   d.stick = !!raw.stick;
@@ -457,13 +466,13 @@ function normalizeSave(raw) {
         "number",
         "spokes",
       ])
-        a[k] = whole(style[k], ["finish", "rims", "tint"].includes(k) ? 2 : 1);
+        a[k] = whole(style[k],k==="rims"?3:["finish","tint"].includes(k)?2:1);
     }
     d.parts[j] = Array.from({ length: 10 }, (_, i) =>
       whole(raw.parts?.[j]?.[i] ?? (i === 0 ? raw.upgrades?.[j] : 0), 3),
     );
     d.seen[j] = [...new Set([0, ...list(raw.seen?.[j], 40)])];
-    d.tokens[j] = list(raw.tokens?.[j], 46);
+    d.tokens[j] = list(raw.tokens?.[j], 100);
     let env = raw.conditions?.[j];
     if (Array.isArray(env) && env.length === 2)
       d.conditions[j] = [whole(env[0], 4), whole(env[1], 8)];
@@ -490,7 +499,7 @@ function normalizeSave(raw) {
       let p = (d.parking[j] = {
         x: park.x,
         z: park.z,
-        yaw: park.yaw,
+        yaw: park.yaw,grime:num(park.grime,1),
         align: cl(Number(park.align) || 0, -1, 1),
         corners:[0,1,2,3].map(k=>num(park.corners?.[k],1)),
         temperature:num(park.temperature,138,78),coolant:num(park.coolant,1,1),hydraulic:num(park.hydraulic,1,1),crackAt:num(park.crackAt,1,.5),
@@ -549,7 +558,7 @@ function normalizeSave(raw) {
   }
   d.preset = whole(raw.preset ?? 2, 3);
   d.silent = !!raw.silent;
-  d.series = list(raw.series, maps.length);
+  d.series=[];for(const n of tourOrder){if(!raw.series?.includes?.(n))break;d.series.push(n)}
   d.badges = list(raw.badges, 8);
   d.day = String(raw.day || "").slice(0, 32);
   d.login = String(raw.login || "").slice(0, 32);
@@ -559,7 +568,7 @@ function normalizeSave(raw) {
     raw.mirror ?? (!mobileGPU && (navigator.hardwareConcurrency || 6) >= 6);
   d.mapMode = whole(raw.mapMode, 2);
   d.follow = [0.7, 1, 1.35].includes(raw.follow) ? raw.follow : 1;
-  d.scale = [0.65, 0.84, 0.85, 1, 1.15].includes(raw.scale) ? raw.scale : 1;
+  d.scale = [0.65, 0.75, 0.84, 0.85, 1, 1.15].includes(raw.scale) ? raw.scale : 1;
   d.pending = !!raw.pending;
   d.autoSky = !!raw.autoSky;
   d.standings = restoreStandings(raw.standings);
@@ -568,7 +577,7 @@ function normalizeSave(raw) {
 let storeOK = true,
   save;
 try {
-  for (let k of ["apexWorld", "apexWorld_last", "apex_ultimate_v1"]) {
+  for (let k of ["apexRidge5","apexRidge5_last","apexWorld", "apexWorld_last", "apex_ultimate_v1"]) {
     let s = localStorage.getItem(k);
     if (!s) continue;
     try {
@@ -595,15 +604,15 @@ function flushSave(){
   clearTimeout(deferredSave);deferredSave=0;
   try {
     let str = JSON.stringify(save),
-      old = localStorage.apexWorld;
+      old = localStorage.apexRidge5;
     if(old===str)return;
     if (old && old !== str) {
       try {
         let prior = JSON.parse(old);
-        if (Array.isArray(prior?.own)) localStorage.apexWorld_last = old;
+        if (Array.isArray(prior?.own)) localStorage.apexRidge5_last = old;
       } catch {}
     }
-    localStorage.apexWorld = str;
+    localStorage.apexRidge5 = str;
     storeOK = true;
   } catch {
     storeOK = false;
@@ -611,12 +620,12 @@ function flushSave(){
 }
 function backup() {
   let b = new Blob(
-      [JSON.stringify({ edition: "APEX", version: 4, career: save }, null, 2)],
+      [JSON.stringify({ edition: "APEX", version: 5, career: save }, null, 2)],
       { type: "application/json" },
     ),
     url = URL.createObjectURL(b);
   let a = document.createElement("a");
-  a.download = "Apex-Career.json";
+  a.download = "Apex-Velocity-5.json";
   a.href = url;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1500);
@@ -717,3 +726,4 @@ function solid(x, z, w, d, kind) {
 }
 
 ;
+

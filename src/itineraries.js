@@ -14,75 +14,16 @@ function touringCard() {
     "</div>"
   );
 }
-const signature = [
-  {
-    name: "Shiba after dark",
-    goals: [1, 10, 3, 2],
-    copy: "Stay clear of collisions through downtown.",
-    clean: true,
-  },
-  {
-    name: "Vermilion span",
-    goals: [1, 2, 3],
-    copy: "Reach 165 km/h on the coast before the final gate.",
-    speed: 165,
-  },
-  {
-    name: "Summit switchbacks",
-    goals: [1, 2, 9, 8],
-    copy: "Accumulate 120 m of drift on the northern passes.",
-    drift: 120,
-  },
-  {
-    name: "Salt flats",
-    goals: [8, 7, 6],
-    copy: "Cross the western sand trail against the clock.",
-    pace: 25,
-  },
-  {
-    name: "Mill courier",
-    goals: [8, 7],
-    copy: "Deliver the farm supplies without damaging the car.",
-    clean: true,
-  },
-  {
-    name: "Whiteout",
-    goals: [1, 2, 3],
-    copy: "Race the clock across ice in a snowstorm.",
-    pace: 14,
-    storm: true,
-  },
-  {
-    name: "Orchid bay relay",
-    goals: [1, 2, 3, 4],
-    copy: "Beat the relay deadline on the jungle road.",
-    pace: 18,
-  },
-  {
-    name: "Night freight",
-    goals: [1, 10, 4, 5],
-    copy: "Avoid contact at the freight terminal.",
-    clean: true,
-  },
-  {
-    name: "Stone arch",
-    goals: [6, 7, 8, 9],
-    copy: "Keep the bodywork intact through the old town.",
-    clean: true,
-  },
-  {
-    name: "Qualifying lap",
-    goals: [1, 2, 3, 4, 5, 6, 7, 8, 9, 2, 1, 0],
-    copy: "Complete the outer circuit against the qualifying clock.",
-    pace: 21,
-  },
-  { name:"Monsoon express", goals:[1,2,10,3,4], copy:"Cross the sea link and clear the Ghats before the Pune deadline. Heavy monsoon rain.", pace:16, monsoon:true },
-];
+const signature = {
+  0:{name:"The waterfront run",goals:[1,4,7,8,9],clean:true,copy:"Reach Wheel Plaza via the waterfront and Festival Causeway without a collision."},
+  4:{name:"Glacier climb",goals:[1,15,16,7],pace:13,copy:"Climb from the meadow through the ford to Eagle Crag before time expires."},
+  10:{name:"Sonwadi monsoon",goals:[1,14,17,10],pace:13,monsoon:true,copy:"Carry the market delivery through hillside lanes and rain to Kotra."}
+};
 function eventText(m) {
   return m === 17 ? signature[id].name : modes[m];
 }
 function launchScreen(i, phase) {
-  if(i===10&&!trackStills[10])regionCover();
+
   const splash = $("loading");
   splash.hidden = false;
   if(phase>0&&splash.dataset.country===String(i)&&splash.querySelector(".rail span")){
@@ -126,6 +67,7 @@ const nextPaint = () =>
   new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,0)));
 async function buildTravel(i, stage = false) {
   if (switching) return;
+  if(!destinationKeys.includes(i))i=0;
   switching = true;
   launchScreen(i, 0);
   await nextPaint();
@@ -252,3 +194,4 @@ const seq = (n) => String(n).padStart(2, "0"),
   xpProgress = () => Math.floor((save.xp % 500) / 5);
 
 ;
+

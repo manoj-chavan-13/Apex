@@ -72,7 +72,12 @@ function crumpleModel(g,p){
       }
       a.setXYZ(j,x+cl(dx,-.43,.43),y+cl(dy,-.25,.28),z+cl(dz,-.64,.64));
     }
+    // Restitch the hood and door normals over the full shared skin.
+    const cut=geo.index;
+    if(geo.fullSkin)geo.setIndex(geo.fullSkin);
     a.needsUpdate=true;geo.computeVertexNormals();
+    if(geo.fullSkin)geo.setIndex(cut);
+    geo.computeBoundingSphere();
   }
 }
 function coachDetails({g,index,H,trim,alloy,paint,line,oval,mesh,brakes,rubber,led,nose,deck}){
@@ -112,7 +117,7 @@ function coachDetails({g,index,H,trim,alloy,paint,line,oval,mesh,brakes,rubber,l
   }
   if(id===10){
     let mat=registration(index);
-    mesh(new T.BoxGeometry(.525,.127,.024),mat,0,.485,2.438,nose);
+    mesh(new T.BoxGeometry(.525,.127,.024),mat,0,index===0||index===3?.234:.485,index===0||index===3?2.548:2.438,nose);
   }
   let broken=[];
   for(let k of [-1,1]){
@@ -221,3 +226,54 @@ function speedTable(e,s){
 }
 
 ;
+
+// Detached parts share their source meshes. The original child stays in its
+// slot so garage animation and replay can restore the same hinge hierarchy.
+function looseMirrors(scene) {
+  let previous=null,owner=null;
+  const airborne=[];
+  function clear() {
+    for(const part of airborne)scene.remove(part.object);
+    airborne.length=0;previous=null;owner=null;
+  }
+  function update(g,p,dt,inRoom) {
+    if(owner!==g||previous!==game){clear();owner=g;previous=game}
+    for(const mirror of g.mirrorPods||[]){
+      let k=mirror.side;
+      const strike=p.dents?.find(d=>k*d.u>.7&&abs(d.v-.51)<.79&&d.force>.44);
+      const off=!inRoom&&Boolean(strike);
+      if(off&&mirror.visible&&(p.hit||0)>.16&&!mirror.lost&&
+          (page==="drive"||page==="end")){
+        g.updateMatrixWorld(true);
+        const object=mirror.clone(),world=V();
+        mirror.getWorldPosition(world);
+        object.position.copy(world);mirror.getWorldQuaternion(object.quaternion);
+        const speed=cl(strike.force)*2.8;
+        const velocity=V((p.vx||0)*.63+cos(p.yaw)*k*speed,1.1+speed*.32,
+                         (p.vz||0)*.63-sin(p.yaw)*k*speed);
+        scene.add(object);
+        airborne.push({object,velocity,side:k,time:4.7});
+        mirror.lost=true;
+      }
+      if(!strike)mirror.lost=false;
+      mirror.visible=!off;
+    }
+    for(let i=airborne.length-1;i>=0;i--){
+      const a=airborne[i],v=a.velocity,o=a.object;
+      if(inRoom||page==="replay"||!p.dents?.length||(a.time-=dt)<0){
+        scene.remove(o);airborne.splice(i,1);continue;
+      }
+      const pos=o.position;
+      v.y-=9.81*dt;
+      pos.addScaledVector(v,dt);
+      const h=groundContact(pos.x,pos.z)+.185;
+      if(pos.y<h){
+        pos.y=h;v.y=abs(v.y)>.73?-v.y*.27:0;
+        v.x*=.79;v.z*=.79;
+      }
+      if(v.lengthSq()>.24){o.rotateX(dt*8.1);o.rotateZ(dt*6.28*a.side)}
+    }
+  }
+  return {clear,update};
+}
+

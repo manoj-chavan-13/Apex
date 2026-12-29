@@ -142,9 +142,9 @@ function paddockHome(){
     '</div></div><div class="modelPlate"><small>'+c[1]+'　/　'+hpOf(platform)+' HP</small><strong>'+c[0]+'</strong>'+
     '<div>'+btn(glyph('wrench')+' Customize','customize')+btn(glyph('camera')+' Photo mode','openPhoto')+'</div></div></div>'+
     '<footer class="pitStrip">'+btn('<small>Regional event</small><b>'+signature[id].name+'</b>','choose',17)+
-    btn('<small>Career　'+seq(save.series.length)+' / 11</small><b>'+(save.series.length===11?'Tour complete':signature[tourOrder[save.series.length]].name)+'</b>','page','tour')+
+    btn('<small>Career　'+seq(save.series.length)+' / 3</small><b>'+(save.series.length===3?'Tour complete':signature[tourOrder[save.series.length]].name)+'</b>','page','tour')+
     btn('<small>'+daily[0]+'</small><b>'+daily[1]+'</b>',daily[2],daily[3])+
-    btn('<small>'+ (id===10?'Discoveries　'+save.seen[id].length+' / '+points.length:'New destination')+'</small><b>Indian Grand Tour</b>','tourIndia','','indiaPromo')+'</footer>';
+    btn('<small>'+ (id===10?'Discoveries　'+save.seen[id].length+' / '+points.length:'New destination')+'</small><b>Indian Village</b>','tourIndia','','indiaPromo')+'</footer>';
 }
 function statusHUD(p){
   let t=Math.round(p.temperature??78);
@@ -152,6 +152,7 @@ function statusHUD(p){
   return val('fuel',p.fuel)+val('car',100-p.damage)+val('temp',t,'°C',t>=108);
 }
 // Build the cover on demand for existing careers outside Maharashtra.
-if((save.lastMap??10)===10)regionCover();
+
 
 ;
+

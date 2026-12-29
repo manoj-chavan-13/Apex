@@ -4314,3 +4314,57 @@ body.immersive #ui {
  #ui *,#loading *{animation-duration:.001ms!important;transition-duration:.001ms!important;animation-iteration-count:1!important}
 }
 
+
+/* Summit studio • pearl enamel, red edge, clear telemetry */
+:root{--saffron:#ffc666;--brass:#ffd396;--aero:#fa5040;--signal:#c6f7ee;--porcelain:#ecf1f6}
+#ui .ribbon{background:linear-gradient(180deg,rgba(5,10,16,.9),rgba(5,10,16,.31) 76%,transparent);border:0}
+#ui .wordmark{font-weight:900;letter-spacing:-.045em}
+#ui .wordmark span{color:#ff5849}
+#ui .launchLinks button{background:linear-gradient(93deg,#070d16da,#0a111eb8 70%,transparent);border-left:3px solid #d9e9f345;letter-spacing:.028em}
+#ui .launchLinks button.ignite,#ui .launchLinks button:hover,#ui .launchLinks button:focus-visible{background:linear-gradient(101deg,#fcffff,#c4d4df);border-color:var(--aero);color:#0b1722}
+#ui .launchLinks .ignite svg{color:#db2e20}
+#ui .countryTag{color:var(--signal)}
+#ui .countryTag i{background:var(--aero);box-shadow:8px 0 #ffffff}
+#ui .modelPlate{background:linear-gradient(270deg,#060a12d9,transparent);border-right:3px solid var(--aero)}
+#ui .modelPlate strong{font-size:clamp(25px,min(4.3vw,6.2vh),76px);line-height:.98}
+#ui .pitStrip{background:linear-gradient(0deg,#060c12 28%,#090f17ee 78%,transparent)}
+#ui .pitStrip button{border-left:1px solid #eaf2ff45}
+#ui .pitStrip button:first-child{border-left:3px solid var(--aero)}
+#ui .worldRail{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(5px,1vw,24px);width:100%;box-sizing:border-box;padding-top:0;align-items:stretch}
+#ui .worldRail button{min-width:0;isolation:isolate;transition:filter .2s ease,border-color .2s ease;filter:saturate(.61)}
+#ui .worldRail button:is(.picked,:hover,:focus-visible){filter:saturate(1);border-bottom:3px solid var(--aero)}
+#ui .worldRail img{width:100%;height:clamp(74px,16vh,193px);aspect-ratio:auto;object-fit:cover;object-position:50% 55%}
+#ui .worldRail strong,#ui .worldRail .picked strong{background:linear-gradient(transparent,#050c15ee);padding:38px 14px 9px;text-align:left;color:#fff;font-size:clamp(16px,2.1vw,32px);letter-spacing:.022em;line-height:1.04}
+#ui .worldRail .picked:after{content:"";position:absolute;right:12px;top:10px;width:13px;height:13px;border:2px solid white;background:#fa4c3a;transform:skew(-13deg)}
+#ui .worldRail strong small{display:block;font:600 10px Driver;letter-spacing:.13em;color:#d4e8fa;margin-bottom:5px}
+#ui .vista .quickRoute{display:flex;gap:7px;margin-bottom:12px;flex-wrap:wrap}
+#ui .quickRoute button{font-size:clamp(11px,.93vw,15px);background:#0d202ee8;border-bottom:2px solid #9dcbce;text-transform:none;padding:8px 12px;min-height:34px}
+#ui .quickRoute button.on{background:#ddfaf8;color:#0f2229;border-bottom-color:#eb472e}
+#ui .vista>p{line-height:1.32;max-width:52ch}
+#ui .mapPod{background:radial-gradient(ellipse at center,#162a359c 28%,transparent 73%)}
+#ui .menuStack h1{font-style:italic;letter-spacing:-.018em}
+#ui .pauseDeck .pauseRight{border-top:2px solid #dbeae8;background:linear-gradient(115deg,#08121eeb,#122433a8);padding:clamp(12px,1.85vw,32px)}
+#ui .menuStack button.go,#ui .menuStack button:hover{border-left:4px solid var(--aero);background:var(--porcelain);color:#0c1624}
+#ui .chooser button:nth-child(1){border-top:3px solid #fabe65}
+#ui .chooser button:nth-child(2){border-top:3px solid #74e7dd}
+#ui .chooser button:nth-child(3){border-top:3px solid #ff7565}
+#ui .carousel button.current{box-shadow:inset 0 -4px var(--aero)}
+#ui .carousel .modelLabel{white-space:normal;line-height:1.1}
+#ui button:focus-visible,#ui select:focus-visible{outline:2px solid white;outline-offset:-3px}
+@media(max-height:560px),(max-width:650px){
+ #ui .modelPlate strong{font-size:clamp(17px,3.45vw,30px)}
+ #ui .worldRail strong{font-size:clamp(13px,2.37vw,19px);padding:19px 6px 5px}
+ #ui .worldRail strong small{display:none}
+ #ui .worldRail img{height:clamp(54px,16vh,95px)}
+ #ui .worldRail button{padding:0}
+ #ui .worldRail .picked:after{width:7px;height:7px;right:6px;top:4px}
+ #ui .vista .quickRoute{margin:6px 0}
+ #ui .quickRoute button{min-height:31px;padding:6px 9px;font-size:11px}
+}
+@media(max-width:490px) and (orientation:portrait){
+ #ui .worldRail{position:relative;margin-bottom:var(--safeB);padding-inline:10px}
+ #ui .worldRail img{height:99px}
+ #ui .worldRail strong{font-size:15px}
+ #ui .tourBoard{padding-block-end:10px}
+ #ui .modelPlate{max-width:67vw}
+}

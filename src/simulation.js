@@ -81,7 +81,8 @@ function chassis(p) {
     load: 0,
     slip: 0,
   }));
-  p.ax = p.ay = 0;
+  p.ax = p.ay = p.jolt = p.tyreSpray = p.scrub = 0;
+  p.grime ??= 0;
   p.align = p.align || 0;
   p.crush = p.crush || [0, 0, 0, 0];
   p.lastFloor = p.y;
@@ -98,12 +99,12 @@ function groundContact(x, z, r) {
     let offset = (x - r.x) * -cos(r.ang) + (z - r.z) * sin(r.ang);
     return ground(x, z) + offset * arcBank(r.e, r.s)+speedTable(r.e,r.s);
   }
-  let h = land(x, z) + 0.21;
-  return id === 5 ? max(sea(), h) : h;
+  const h=land(x,z)-.054;
+  return id===5?max(sea()-.063,h):h;
 }
 const floorOffsets=new Float64Array(4),wheelRoad={},centreRoad={},gateRoad={};
 const compounds=[[1,1,1,1],[1.095,.78,.77,.66],[.95,1.18,.9,.95],[.87,1.01,1.37,1.45]];
-const gripBase={Ice:.2,Snow:.54,Sand:.44,Gravel:.7,Mud:.43,Stone:.87,Asphalt:1.08};
+const gripBase={Grass:.58,Ford:.39,Ice:.2,Snow:.54,Sand:.44,Gravel:.7,Mud:.43,Stone:.87,Asphalt:1.08};
 function driveStep(p, g, dt) {
   if (!p.spec) chassis(p);
   let q = p.spec,
@@ -145,7 +146,7 @@ function driveStep(p, g, dt) {
   p.sideSlip = l;
   p.hand = !!hand;
   p.brake = !!(br || hand);
-  let rain = cl(skyState.water),
+  let rain = cl(skyState.film??skyState.water),
     snow = cl(skyState.ice),
     wet = rain > 0.15;
   p.inBore=on&&tunnelAt(r.e,r.s);
@@ -165,22 +166,8 @@ function driveStep(p, g, dt) {
           : wet
             ? "Wet asphalt"
             : "Asphalt";
-  let mu=gripBase[p.surface]??(1.08-.34*rain);
-  let tread=compounds[q.tyre]||compounds[0];
-  let compound = tread[ice || id === 5 ? 3 : !on || trail ? 2 : wet ? 1 : 0];
-  let aqua =
-    cl((s - 23) / 27) *
-    rain *
-    rain *
-    (q.tyre === 2 ? 0.1 : 0.32) *
-    (1 + (100 - p.tire) * 0.006);
-  mu *=
-    q.grip *
-    compound *
-    (1 - aqua) *
-    (0.54 + p.tire * 0.0046) *
-    (0.75 + p.suspension * 0.0025);
-  if ([4, 5, 7].includes(save.car) && (!on || trail)) mu *= 1.26;
+  let mu=0;
+  const tread=compounds[q.tyre]||compounds[0];
   let controls = save.pro,
     arcade = !controls.sim,
     steeringHelp = arcade || options.assist || controls.steerAssist;
@@ -195,16 +182,18 @@ function driveStep(p, g, dt) {
       b = j % 2 ? 0.81 : -0.81,
       wx = p.x + f * a + h * b,
       wz = p.z + h * a - f * b;
-    let y =
-      on && !r.e.table && r.d < r.e.w - 2.7
-        ? ground(wx, wz) +
-          camber *
-            ((wx - r.x) * -cos(r.ang) + (wz - r.z) * sin(r.ang))
-        : groundContact(wx,wz,near(wx,wz,wheelRoad));
+    const track=near(wx,wz,wheelRoad);
+    const o=p.contact[j];
+    let y=groundContact(wx,wz,track);
+    o.worldX=wx;o.worldZ=wz;o.groundY=y;
+    y+=readTyreSurface(o,wx,wz,track,p.inBore,s,dt);
     heights[j]=cl(y-floor,-.82,.82);
+    o.delta=heights[j];
     fd += ((j < 2 ? 1 : -1) * heights[j]) / (q.L * 2);
     bank += ((j % 2 ? 1 : -1) * heights[j]) / 3.24;
   }
+  if(on&&isFord(r.e,p.x,p.z))p.surface="Ford";
+  else if(!on&&!ice&&snow<.6)p.surface=id===0&&p.x>1086?"Sand":wet?"Mud":"Grass";
   let climb = cl(fd, -0.48, 0.48),
     inAir = p.air > 0.026;
   let intendedSteer = turn * options.steer,
@@ -277,6 +266,12 @@ function driveStep(p, g, dt) {
               : trail || !on
                 ? 0.048
                 : 0.014);
+  // Resist relative velocity in water independently of the driven axle.
+  const fording=p.surface==="Ford"&&!inAir;
+  if(fording){
+    const flow=v-.78*f;
+    drag+=cl(49*flow*abs(flow),-q.mass*s/dt,q.mass*s/dt);
+  }
   let transfer = cl((p.ax * q.cg) / q.L, -2.8, 2.8),
     cross = cl((p.ay * q.cg) / 1.62, -4.15, 4.15),
     down = (q.down * v * v) / q.mass;
@@ -289,6 +284,8 @@ function driveStep(p, g, dt) {
   let pitchTarget =
     -Math.atan(climb) - (p.ax * q.mass * q.cg) / (q.spring * q.L * q.L);
   let rollTarget = Math.atan(bank) - (p.ay * q.mass * q.cg) / (q.spring * 2.75);
+  const barRate=(arcade?.112:.077)*q.spring;
+  const rollDelta=[heights[0]-heights[1]+1.62*bank,heights[2]-heights[3]+1.62*bank];
   let sprung = q.mass * 0.25,
     omega = sqrt(q.spring / sprung);
   for (let j = 0; j < 4; j++) {
@@ -313,9 +310,16 @@ function driveStep(p, g, dt) {
     o.rate +=
       ((target - o.y-.064*p.corners[j])*omega*omega*(1-.39*p.corners[j])-2*omega*q.damp*o.rate*(1-.58*p.corners[j]))*dt;
     o.y = cl(o.y + o.rate * dt, -0.14, 0.2);
-    o.load = inAir ? 0 : max(0, ideal + (o.y - target) * q.spring * 0.14);
+    const compression=target-o.y-.064*p.corners[j];
+    const damper=2*q.damp*sqrt(q.spring*sprung);
+    const pulse=cl(compression*q.spring*.49+damper*o.rate*.24,-ideal*.85,ideal*.74);
+    const antiRoll=cl(rollDelta[j>>1]*barRate*(j%2?-1:1),-.29*ideal,.29*ideal);
+    o.load=inAir?0:max(0,ideal+pulse+antiRoll);
+    if(inAir)o.rate-=dt*5.6;
     normal += o.load;
-    let grip = o.load * mu * (front ? 0.997 : 1.014)*(1-.49*p.corners[j]),
+    const localMu=tyreFriction(p,o,front,s,tread);
+    mu+=localMu*.25;
+    let grip = o.load * localMu * (front ? 0.997 : 1.014)*(1-.49*p.corners[j]),
       driveShare =
         (front ? q.drive : 1 - q.drive) *
         mix(0.5, corner, 0.21 + 0.17 * q.diff);
@@ -337,7 +341,7 @@ function driveStep(p, g, dt) {
       p.tcOn = true;
       longitudinal *= (0.91 * grip) / abs(longitudinal);
     } else if (drive) spin = max(spin, o.slip);
-    let steer = (front ? wheel : 0) + p.corners[j]*(j%2?-.037:.037),
+    let steer = (front ? rackAngle(wheel,b,q.L) : 0) + p.corners[j]*(j%2?-.037:.037),
       local = v - p.yawRate * b,
       side = l + p.yawRate * a - local * Math.tan(steer);
     let slipAngle = Math.atan2(side, max(3.5, abs(local)));
@@ -350,7 +354,10 @@ function driveStep(p, g, dt) {
     o.phase+=dt*o.omega;
     o.heat=cl(o.heat+dt*(min(grip,brake)*abs(local)/310000-(.059+s*.0027+rain*.15)*o.heat));
     p["phase"+j]=o.phase;p["strut"+j]=o.y;
-    o.angle = slipAngle;
+    // Contact patch relaxation length is larger on loose ground.
+    const length=o.loose?.54:front?.25:.32;
+    o.angle=approach(o.angle||0,slipAngle,max(4,s)/length,dt);
+    slipAngle=o.angle;o.steer=steer;
     let longitudinalLimit = grip * (1 - 0.13 * o.slip),
       X = cl(longitudinal, -longitudinalLimit, longitudinalLimit);
     let limit =
@@ -358,12 +365,14 @@ function driveStep(p, g, dt) {
     let sideForce =
       -limit *
       Math.tanh(slipAngle * (front ? 10.5 : 11.5)) *
-      (1 - cl(abs(slipAngle) - 0.26) * 0.32);
+      (1 - cl(abs(slipAngle) - (o.loose?.34:.19))*(o.loose?.18:.34))*
+      (1-.11*cl(o.slip)*(front?.58:1));
     fx += X * cos(steer) - sideForce * sin(steer);
     let Y = sideForce * cos(steer) + X * sin(steer);
     fy += Y;
-    moment += Y * a - X * b;
+    moment += Y * a - (X*cos(steer)-sideForce*sin(steer))*b;
   }
+  blendRoadState(p,dt,s);
   p.spin = spin;
   let yawAim = cl((v * Math.tan(wheel)) / q.L, -1.5, 1.5);
   let esc = options.assist || controls.esc || arcade;
@@ -384,6 +393,7 @@ function driveStep(p, g, dt) {
       min(mu * 0.095, 0.085) * cl(1 - abs(l) / 1.7) * cl(1 - abs(wheel) * 3);
     fy += q.mass * gravity * cl(bank, -holding, holding);
   }
+  if(fording)fy-=cl(132*(l-.78*h)*abs(l-.78*h),-q.mass*8,q.mass*8);
   let ax =
       (fx - drag - (inAir ? 0 : rr)) / q.mass - (inAir ? 0 : gravity * climb),
     ay = fy / q.mass - (inAir ? 0 : gravity * bank);
@@ -433,8 +443,9 @@ function driveStep(p, g, dt) {
     }
   }
   p.air = max(0, p.y - floor);
+  if(!p.air&&Math.abs(p.v)>42&&Math.random()<dt*2.5) view.sparks({x:p.x-sin(p.yaw)*1.4,y:p.y,z:p.z-cos(p.yaw)*1.4,kind:"Underbody",nx:0,nz:0,d:3,dv:4,vx:p.vx,vz:p.vz});
   let vibration =
-    (on && !trail ? 0.002 : 0.022) * sin(g.trip * 0.98) * cl(s / 18);
+    .60*(p.contact[0].micro+p.contact[1].micro+p.contact[2].micro+p.contact[3].micro)*.25;
   p.damper +=
     ((vibration - p.heave) * omega * omega - 2 * omega * q.damp * p.damper) *
     dt;
@@ -494,10 +505,14 @@ function contactImpulse(p, nx, nz, x, z, kind, other) {
   let impulse =
     ((1 + e) * closing) /
     (1 / q.mass + (lever * lever) / q.inertia + (om ? 1 / om : 0));
+  const rail=kind==="Guardrail"||kind==="Median";
+  const friction=rail?.126:other?.36:kind==="Tree"?.43:.31;
+  const arm=rz*nz+rx*nx;
+  const tangentMass=1/(1/q.mass+arm*arm/q.inertia+(om?1/om:0));
   let tangent = cl(
-    (contactVx * nz - contactVz * nx) * q.mass * 0.23,
-    -impulse * 0.27,
-    impulse * 0.27,
+    (contactVx*nz-contactVz*nx)*tangentMass,
+    -impulse*friction,
+    impulse*friction,
   );
   p.vx += (impulse * nx - tangent * nz) / q.mass;
   p.vz += (impulse * nz + tangent * nx) / q.mass;
@@ -552,6 +567,13 @@ function contactImpulse(p, nx, nz, x, z, kind, other) {
   save.stats.crashes++;
   game.hits = (game.hits || 0) + 1;
   hitSound(closing, kind);
+  // Material-specific transients and tangential contact at the struck side.
+  const scrape=abs(contactVx*nz-contactVz*nx);
+  const pan=cl(-side,-.94,.94);
+  if(scrape>3&&closing>1.9)
+    burst("impact",kind==="Guardrail"?2220:819,.18+cl(scrape/42)*.47,cl(scrape/65)*.58,1.03,"bandpass",pan);
+  if(d>18&&kind!=="Tree")
+    burst("impact",5080,.195+cl(d/90)*.3,.25*cl(d/42),1.6,"highpass",pan);
   haptic(cl(dv / 26, 0.1, 1));
   view.sparks({x,y:p.y,z,kind,nx,nz,d,dv,vx:p.vx,vz:p.vz});
   tell(
@@ -586,7 +608,7 @@ function advanceBody(p, dt) {
     p.x += (dt * p.vx) / n;
     p.z += (dt * p.vz) / n;
     for (let o of solids[key(p.x,p.z)]||noList) {
-      if((o.kind==="Guardrail"&&p.air>1.23)||abs(p.x-o.x)>o.w+extent+1.03||abs(p.z-o.z)>o.d+extent+1.03)continue;
+      if(((o.kind==="Guardrail"||o.kind==="Median")&&p.air>1.23)||abs(p.x-o.x)>o.w+extent+1.03||abs(p.z-o.z)>o.d+extent+1.03)continue;
       for(let section=1;section>=-1;section--){
         const offset=section*extent;
         let x = p.x + f * offset,
@@ -596,8 +618,19 @@ function advanceBody(p, dt) {
           X = dx - cl(dx, -o.w, o.w),
           Z = dz - cl(dz, -o.d, o.d),
           d = X*X+Z*Z;
-        if(d>=1.022*1.022)continue;d=sqrt(d);
-        if (d < 1e-5) {
+        if(o.rail){
+          const t=cl((dx*o.dx+dz*o.dz)*o.inv,-.5,.5);
+          X=dx-o.dx*t;Z=dz-o.dz*t;
+          d=X*X+Z*Z;
+          if(d>=(1.022+o.radius)**2)continue;
+          d=sqrt(d);
+          if(d<1e-5){
+            const dir=(Math.sign((p.x-o.x)*o.dz-(p.z-o.z)*o.dx)||1)*sqrt(o.inv);
+            X=dir*o.dz;Z=-dir*o.dx;
+          }else{X/=d;Z/=d}
+          d-=o.radius;
+        }else if(d>=1.022*1.022)continue;
+        else if ((d=sqrt(d)) < 1e-5) {
           let u = o.w - abs(dx),
             v = o.d - abs(dz);
           X = u < v ? Math.sign(dx) || 1 : 0;
@@ -638,7 +671,7 @@ function advanceBody(p, dt) {
   p.v = p.vx * f + p.vz * h;
 }
 function resetMechanical(p) {
-  p.damage = 0;
+  p.damage = 0; p.grime=0;
   p.corners=[0,0,0,0];p.coolant=1;p.hydraulic=1;p.dents=[];p.temperature=78;p.crackAt=.5;
   p.tire = p.engine = p.suspension = p.fuel = 100;
   p.align = 0;
@@ -1130,3 +1163,4 @@ function recover() {
 }
 
 ;
+

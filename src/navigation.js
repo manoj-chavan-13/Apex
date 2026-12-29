@@ -97,7 +97,11 @@ function getGuide() {
     eta: 0,
   };
   if (goal) {
-    let steps=g.mode&&goal.e===r.e?[{...goal,from:r.s,end:goal.dir>0?goal.e.length:0}]:itinerary(r,goal.to).legs;
+    // Both the GPS estimate and the ordered checkpoints use this same leg list.
+    const onEventRoad=g.mode && goal.e===r.e;
+    const steps=onEventRoad
+      ? [{...goal,from:r.s,end:goal.dir>0?goal.e.length:0}]
+      : itinerary(r,goal.to).legs.slice();
     let old = guide?.steps || [],
       rerouted =
         guide?.goal?.to === goal.to &&
@@ -485,3 +489,4 @@ function reliefMap(canvas,guide,nearby){
 }
 
 ;
+

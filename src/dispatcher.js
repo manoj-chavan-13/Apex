@@ -80,7 +80,7 @@ function controlDesk() {
         ),
       )
       .join("") +
-    '</div><p>Fixed outputs use the short edge of the display. Selecting one sets the scale to 100% and turns off adaptive graphics.</p><p>Automatic adapts effects first. Battery Saver caps the display at 30 FPS. Custom keeps the current values for individual adjustment.</p><div class="optionRow">' +
+    '</div><p>Fixed outputs use the short edge of the display. Selecting one sets the scale to 100% and turns off adaptive graphics.</p><p>High and Ultra reflections add a live water view. High post-processing enables HDR on compatible devices. Automatic reduces effects before resolution. Battery Saver caps the display at 30 FPS.</p><div class="optionRow">' +
     btn("Frame limit　" + (v.limit || "Display"), "proCycle", "limit") +
     btn(
       "Street lighting　" + ["Subtle", "Normal", "Bright"][v.light],
@@ -94,10 +94,10 @@ function controlDesk() {
     ) +
     "</div>" +
     toggle([
-      ["visualWeather", "Weather particles"],
+      ["visualWeather", "Weather & light beams"],
       ["bloom", "Bloom"],
-      ["blur", "Motion blur"],
-      ["dof", "Depth of field"],
+      ["blur", "Camera motion blur"],
+      ["dof", "Cinematic focus"],
       ["stats", "Performance overlay"],
     ]) +
     "<h2>Vehicle dynamics</h2>" +
@@ -295,6 +295,11 @@ function proAction(a, n) {
     case "previewLight":
       previewLamp = !previewLamp;
       break;
+    case "scenicPair": {
+      const [,a,b]=scenicRoutes[survey.i][i];
+      survey.spawn=a;survey.goal=b;survey.event=0;survey.zoom=1;
+      showAtlas(ribbon());return true;
+    }
     case "survey":
       inspectRegion(i);
       showAtlas(ribbon());
@@ -540,6 +545,9 @@ function act(a, n) {
   let i = Number(n),
     p = player,
     g = game;
+  if(a==="destinations"){
+    park();audioGate(false);game=null;page="worlds";survey=null;drawUI();return;
+  }
   if(driverTools(a,n))return;
   if (a === "fullscreen" || a === "fullHelp") {
     shortcuts(a, n);
@@ -1209,6 +1217,5 @@ function nextFrame(now){
   }
 }
 R.setAnimationLoop(nextFrame);
-travel(save.lastMap ?? 10);
+travel(save.lastMap ?? 0);
 
-;

@@ -149,6 +149,8 @@ function sound() {
       tread,
       wind,
       weatherBed,
+      rolling:{car:-1,bank:tone(exhaust),spray:layer(bus.tires,2570,.58),
+        gravel:layer(bus.tires,740,.57),wet:0,lastVent:-1,lastStrike:-1,lastPool:-1},
       scape,
       rattle,
       siren,
@@ -217,7 +219,7 @@ function selectTrack(file) {
   if ($("trackName")) $("trackName").textContent = file.name;
 }
 let oneShots=0;
-function burst(category, hz, dur, amount, q = 0.9, kind = "bandpass") {
+function burst(category, hz, dur, amount, q = 0.9, kind = "bandpass", stereo=0) {
   if(!A?.bus?.[category])return;
   if (!A || muted) return;
   if(oneShots>=14||audio.state!=="running")return;oneShots++;
@@ -228,14 +230,16 @@ function burst(category, hz, dur, amount, q = 0.9, kind = "bandpass") {
   n.buffer = A.noiseBuffer;
   n.connect(f);
   f.connect(v);
-  v.connect(A.bus[category]);
+  const pan=stereo&&audio.createStereoPanner?audio.createStereoPanner():null;
+  if(pan){pan.pan.value=cl(stereo,-1,1);v.connect(pan);pan.connect(A.bus[category])}
+  else v.connect(A.bus[category]);
   v.gain.setValueAtTime(0.0001, t);
   v.gain.exponentialRampToValueAtTime(max(0.001, amount), t + 0.004);
   v.gain.exponentialRampToValueAtTime(0.0001, t + dur);
   n.start(t, Math.random() * 2);
   n.stop(t + dur + 0.01);
   n.onended = () => {
-    oneShots--;
+    oneShots--;pan?.disconnect();
     n.disconnect();
     v.disconnect();
     f.disconnect();
@@ -288,7 +292,7 @@ function driveAudio(p, t, dt) {
   let [cyl, bright, bass, throat] = engineSets[save.car],
     v = hypot(p.vx, p.vz),
     rpm = p.rpm,
-    r = cl(rpm / 7800),
+    r = cl(rpm / (p.spec?.rpm||7800)),
     load = cl(
       (p.throttle || 0) * (0.72 + 0.28 * (1 - r)) +
         0.13 * cl((p.accel || 0) / 8),
@@ -326,6 +330,7 @@ function driveAudio(p, t, dt) {
   }
   if (prevLoad > 0.52 && load < 0.05 && r > 0.59 && throat > 0.38)
     burst("engine", 140, 0.12, 0.55, 1.7);
+  physicalMix(p,r,load,v,t,vol,freq,set);
   prevLoad = load;
   let s = p.surface || "Asphalt",
     mixes = {
@@ -340,11 +345,11 @@ function driveAudio(p, t, dt) {
     },
     [hz, levelT] = mixes[s] || mixes.Asphalt,
     roll = cl(v / 36),
-    slip = cl((abs(p.sideSlip || 0) - 0.7) / 7) * cl(v / 9);
+    slip = max(p.scrub||0,cl((abs(p.sideSlip || 0) - .7)/7))*cl(v/9);
   set(A.tread.a.frequency, hz * (0.6 + roll));
   vol(
     A.tread,
-    levelT * roll * (s === "Stone" ? 1 + 0.37 * sin(game.trip * 16) : 1),
+    levelT*(p.air>.03?0:roll)*(s === "Stone" ? 1 + 0.37 * sin(game.trip * 16) : 1),
   );
   set(
     A.brake.a.frequency,
@@ -411,16 +416,16 @@ function driveAudio(p, t, dt) {
       dx = (a.x - p.x) / d,
       dz = (a.z - p.z) / d,
       radial =
-        (sin(a.ang) * a.dir * a.v - p.vx) * dx +
-        (cos(a.ang) * a.dir * a.v - p.vz) * dz,
+        (sin(a.ang||0)*(a.dir??1)*(a.v||0)-p.vx)*dx+
+        (cos(a.ang||0)*(a.dir??1)*(a.v||0)-p.vz)*dz,
       att = 1 / (1 + (d / 13) ** 1.65);
     set(ch.pan.pan, cl(-cos(p.yaw) * dx + sin(p.yaw) * dz, -1, 1));
     freq(
       ch.motor,
-      ([72,36,44,123,161][a.kind||0]) * (1 + a.v / 16) * cl(343 / (343 + radial), 0.72, 1.4),
+      ([72,36,44,123,161][a.kind||0]) * (1 + (a.v||0) / 16) * cl(343 / (343 + radial), 0.72, 1.4),
     );
     vol(ch.motor, (a.kind===4?.061:a.kind===1?.106:.079) * att);
-    vol(ch.hiss, 0.12 * att * cl(a.v / 27));
+    vol(ch.hiss, 0.12 * att * cl((a.v||0) / 27));
   }
   freq(A.siren, 690 + 265 * sin(t * 5));
   vol(A.siren, game.police ? 0.047 / (1 + game.police.margin / 35) : 0);
@@ -494,3 +499,58 @@ function mechanicalAmbience(p,t,road,inTunnel){
 }
 
 ;
+
+// A short impulse train models the uneven pressure pulses of individual banks.
+// These harmonics come from firing intervals, without sampled engine loops.
+function exhaustModel(context,profile,cylinders){
+  const real=new Float32Array(25),imag=new Float32Array(25);
+  const offset=[.023,.16,.047,.028,.071,.092,.019,.12,.012,.036,.064][profile]||.045;
+  for(let h=1;h<real.length;h++){
+    const decay=Math.exp(-h/(cylinders+3))*.76;
+    for(let k=0;k<cylinders;k++){
+      const phase=2*PI*h*(k+offset*(k%2?1:-1))/cylinders;
+      const gain=decay*(1+.07*sin(k*3.4+profile))/cylinders;
+      real[h]+=cos(phase)*gain;imag[h]+=sin(phase)*gain;
+    }
+  }
+  return context.createPeriodicWave(real,imag);
+}
+function physicalMix(p,r,load,speed,t,vol,freq,set){
+  const pack=A.rolling;
+  const cylinders=engineSets[save.car][0];
+  if(pack.car!==save.car){
+    pack.car=save.car;
+    pack.bank.o.setPeriodicWave(exhaustModel(audio,save.car,cylinders));
+  }
+  freq(pack.bank,max(7,p.rpm/120));
+  const revCut=p.rpm>(p.spec?.rpm||8100)?(.5+.45*sin(68*t)):1;
+  vol(pack.bank,(.042+.057*load+.026*r)*(p.shift>0?.23:1)*revCut*(p.engine>0?1:0));
+  const wet=p.tyreSpray||0,air=p.air>.03;
+  const speedMix=cl(speed/39);
+  set(pack.spray.a.frequency,1560+2810*speedMix);
+  vol(pack.spray,air?0:speedMix*wet*(.116+.132*speedMix));
+  const loadChange=cl((prevLoad-load)*2);
+  if(loadChange>.38&&r>.4&&spec(save.car)[4]&&t>pack.lastVent+.51){
+    pack.lastVent=t;burst('engine',2730,.19,.108*loadChange,1.72);
+  }
+  let loudest=0,side=0,dirt=0;
+  if(p.contact)for(let i=0;i<4;i++){
+    const o=p.contact[i];
+    if(o.load<75)continue;
+    const kick=max(o.bump||0,cl(abs(o.rate)*.46));
+    if(kick>loudest){loudest=kick;side=i%2?-1:1}
+    if(o.loose)dirt+=.25;
+  }
+  vol(pack.gravel,dirt*speedMix*(.048+.11*loudest));
+  set(pack.gravel.a.frequency,620+cl(speed/28)*935);
+  if(loudest>.31&&t>pack.lastStrike+.108&&!air&&speed>2.8){
+    pack.lastStrike=t;
+    burst("tires",93+54*loudest,.102,.37*loudest,1.68,"lowpass",side*.7);
+    if(dirt>.1)burst("tires",1560,.146,.19*loudest*dirt,1.4,"bandpass",side*.56);
+  }
+  if(wet-pack.wet>.075&&t>pack.lastPool+.22&&speed>6){
+    pack.lastPool=t;burst("tires",3310,.265,.23*wet*speedMix,.56);
+  }
+  pack.wet=wet;
+}
+

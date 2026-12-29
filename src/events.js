@@ -147,13 +147,13 @@ const modes = [
   "Grand tour",
   "Checkpoint sprint",
   "Drag duel",
-  "Western time trial",
+  "Precision time trial",
   "Street race",
   "Traffic escape",
   "Two-lap cup",
   "Cross-country",
   "Vehicle test",
-  "Northern sprint",
+  "Distance sprint",
   "Police pursuit",
   "Local challenge",
   "Elimination",
@@ -281,3 +281,4 @@ function start(mode = 0, target = 4) {
 }
 
 ;
+

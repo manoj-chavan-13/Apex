@@ -140,12 +140,12 @@ function finish(reason, win = false) {
       ) {
         save.series.push(id);
         grant(g, 500, 220, "Tour stage " + save.series.length);
-        if (save.series.length === 3 && !save.own.includes(7)) {
+        if (save.series.length === 1 && !save.own.includes(7)) {
           save.own.push(7);
           g.recap.push("Terra RS unlocked");
         }
-        if(save.series.length===11){grant(g,1500,500,"Maharashtra finale"); if(!save.own.includes(10)){save.own.push(10);g.recap.push("Sahyadri S unlocked")}}
-        if (save.series.length === 10 && !save.own.includes(6)) {
+        if(save.series.length===3){grant(g,1500,500,"Maharashtra finale"); if(!save.own.includes(10)){save.own.push(10);g.recap.push("Sahyadri S unlocked")}}
+        if (save.series.length === 2 && !save.own.includes(6)) {
           save.own.push(6);
           g.recap.push("Astra HX unlocked");
         }
@@ -187,3 +187,4 @@ function seasonUpdate(g, dt) {
 }
 
 ;
+
