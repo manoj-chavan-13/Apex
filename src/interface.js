@@ -1,0 +1,1197 @@
+// Region directory. Borrow only the network builder, restore the running scene before painting.
+let survey = null;
+const regionAdvice = [
+  "Sedan",
+  "Sport",
+  "Rally",
+  "Off-road",
+  "Rally",
+  "SUV",
+  "Sport",
+  "Muscle",
+  "Compact",
+  "Supercar",
+  "Rally · Rain tyres",
+];
+function inspectRegion(i) {
+  const previous = [
+    id,
+    map,
+    points,
+    edges,
+    roads,
+    solids,
+    pois,
+    traffic,
+    trafficInitial,
+    weather,
+    time,
+    seed,
+  ];
+  try {
+    id = i;
+    network();
+    let paths = modes.map((_, k) => prep(k, 4).map((r) => edges.indexOf(r.e))),
+      geometry = edges.map((e) =>
+        e.ps
+          .filter((p, i, l) => i % 3 === 0 || i === l.length - 1)
+          .map((p) => [p.x, p.z]),
+      );
+    let env = save.conditions[i] || [time, weather],
+      lengths = edges.map((e) => e.length);
+    let coords = points.map((p) => [p.x, p.z]),
+      bound = coords.reduce((b, p) => max(b, abs(p[0]), abs(p[1])), 0);
+    survey = {
+      i,
+      paths,
+      geometry,
+      coords,
+      bound,
+      places: pois.slice(),
+      lengths,
+      regionKm: lengths.reduce((a, b) => a + b, 0) / 1000,
+      when: env[0],
+      sky: env[1],
+      spawn: 0,
+      goal: -1,
+      zoom: 1,
+      angle: 0,
+      event: 0,
+      from: 0,
+    };
+  } finally {
+    [
+      id,
+      map,
+      points,
+      edges,
+      roads,
+      solids,
+      pois,
+      traffic,
+      trafficInitial,
+      weather,
+      time,
+      seed,
+    ] = previous;
+  }
+}
+function selectBox(name, label, items, pick, offset = 0) {
+  return (
+    "<label><small>" +
+    label +
+    '</small><select data-region="' +
+    name +
+    '">' +
+    items
+      .map(
+        (v, i) =>
+          '<option value="' +
+          (i + offset) +
+          '" ' +
+          (i + offset === pick ? "selected" : "") +
+          ">" +
+          v +
+          "</option>",
+      )
+      .join("") +
+    "</select></label>"
+  );
+}
+function showAtlas(head) {
+  if (!survey) inspectRegion(id);
+  let s = survey,
+    i = s.i,
+    list = s.paths[s.event],
+    m = maps[i],
+    modeNames = modes.slice();
+  modeNames[17] = signature[i].name;
+  let km = list.reduce((n, e) => n + s.lengths[e], 0) / 1000;
+  let cards = maps
+    .map(
+      (m, j) =>
+        '<button data-a="survey" data-n="' +
+        j +
+        '" class="' +
+        (j === i ? "picked" : "") +
+        '"><img alt="" src="' +
+        trackStills[j] +
+        '"><strong>' +
+        seq(j + 1) +
+        "　" +
+        m[0] +
+        "</strong></button>",
+    )
+    .join("");
+  ui.innerHTML =
+    head +
+    '<div class="tourBoard"><div class="vista"><em>DESTINATION　 /　 ' +
+    seq(i + 1) +
+    "　 " +
+    m[1] +
+    "</em><h1>" +
+    m[0] +
+    "</h1><p>" +
+    s.regionKm.toFixed(1) +
+    " km of roads　 /　 " +
+    s.places.length +
+    " destinations　 /　 " +
+    [
+      "Hard",
+      "Easy",
+      "Expert",
+      "Moderate",
+      "Moderate",
+      "Expert",
+      "Easy",
+      "Hard",
+      "Hard",
+      "Expert",
+      "Hard",
+    ][i] +
+    "</p><small>Suggested class　" +
+    regionAdvice[i] +
+    '</small><div class="tripOptions">' +
+    selectBox("event", "Drive", modeNames, s.event) +
+    selectBox("sky", "Weather", weatherNames, s.sky) +
+    selectBox("when", "Light", times, s.when) +
+    (s.event
+      ? "<p>" + km.toFixed(2) + " km　 /　 " + list.length + " gates</p>"
+      : selectBox("spawn", "Start", s.places, s.spawn) +
+        selectBox("goal", "GPS", ["No waypoint", ...s.places], s.goal, -1)) +
+    "</div>" +
+    btn(
+      s.event ? "Prepare event　→" : "Start free drive　→",
+      "depart",
+      "",
+      "go",
+    ) +
+    '</div><div class="mapPod"><canvas id="surveyRoads" width="660" height="570"></canvas><div>' +
+    btn("−", "mapScale", 0.8) +
+    btn("＋", "mapScale", 1.25) +
+    btn("Rotate", "rotateMap") +
+    btn("Fit", "fitMap") +
+    '</div></div></div><div class="worldRail">' +
+    cards +
+    "</div>";
+  $("shade").style.display = "none";
+  ui.style.backgroundImage =
+    'linear-gradient(90deg,rgba(5,10,18,.97),rgba(6,14,24,.6) 40%,rgba(0,0,0,.12) 80%),linear-gradient(0deg,#080f19,transparent 48%),url("' +
+    trackStills[i] +
+    '")';
+  const bar = ui.querySelector(".worldRail"),
+    pick = bar.querySelector(".picked");
+  bar.scrollLeft = pick.offsetLeft - bar.clientWidth / 2 + pick.clientWidth / 2;
+  paintSurvey();
+}
+function paintSurvey() {
+  let el = $("surveyRoads");
+  if (!el) return;
+  let c = el.getContext("2d"),
+    s = survey,
+    scale = (s.zoom * 232) / s.bound;
+  c.clearRect(0, 0, 660, 570);
+  c.save();
+  c.translate(330, 285);
+  c.rotate(s.angle);
+  let paths = s.paths[s.event];
+  for (let pass of [0, 1])
+    s.geometry.forEach((l, i) => {
+      if (+paths.includes(i) !== pass) return;
+      c.strokeStyle = pass ? "#dcff57" : "#99b2c2";
+      c.lineWidth = pass ? 7 : 3;
+      c.beginPath();
+      for (let [x, z] of l) c.lineTo(x * scale, z * scale);
+      c.stroke();
+    });
+  s.pick = [];
+  s.coords.forEach(([x, z], j) => {
+    let highlighted =
+      j === (s.event ? 0 : s.spawn) || (!s.event && j === s.goal);
+    c.save();
+    c.translate(x * scale, z * scale);
+    c.rotate(-s.angle);
+    let pos = c.getTransform();
+    s.pick.push([pos.e, pos.f]);
+    c.fillStyle = highlighted ? "#deff52" : "#eef7fa";
+    c.beginPath();
+    c.arc(0, 0, highlighted ? 17 : 12, 0, PI * 2);
+    c.fill();
+    c.font = "bold 16px Arial";
+    c.textAlign = "center";
+    c.fillStyle = "#132330";
+    c.fillText(j + 1, 0, 6);
+    if (highlighted) {
+      c.font = "bold 19px Arial";
+      c.fillStyle = "#e4ff73";
+      c.shadowColor = "#071019";
+      c.shadowBlur = 5;
+      c.fillText(s.places[j], 0, -22);
+    }
+    c.restore();
+  });
+  c.restore();
+}
+async function depart() {
+  if (switching) return;
+  let s = survey;
+  save.conditions[s.i] = [s.when, s.sky];
+  keep();
+  if (s.i !== id && (await travel(s.i)) === false) return;
+  time = s.when;
+  weather = s.sky;
+  updateWeather(0, true);
+  saveSettings();
+  mode = s.event;
+  target = 4;
+  if (mode) {
+    page = "prep";
+    drawUI();
+    return;
+  }
+  resumeWorld = false;
+  start(0);
+  let e = points[s.spawn].links[0],
+    q = pathPosition(
+      { e, dir: e.a === s.spawn ? 1 : -1 },
+      s.spawn === 0 ? 38 : 13,
+      1.7,
+    );
+  Object.assign(player, q);
+  traffic = traffic.filter((a) => dist(a, player) > 32);
+  chassis(player);
+  resetPose();
+  if (s.goal >= 0 && s.goal !== s.spawn) act("route", s.goal);
+  else drawUI();
+}
+ui.addEventListener("change", (e) => {
+  let key = e.target.dataset.region;
+  if (!key) return;
+  survey[key] = Number(e.target.value);
+  showAtlas(ribbon());
+});
+ui.addEventListener("click", (e) => {
+  if (e.target.id !== "surveyRoads" || survey.event) return;
+  let el = e.target,
+    b = el.getBoundingClientRect(),
+    x = ((e.clientX - b.left) * el.width) / b.width,
+    y = ((e.clientY - b.top) * el.height) / b.height;
+  let j = survey.pick.findIndex(([a, z]) => hypot(x - a, y - z) < 26);
+  if (j < 0) return;
+  survey.goal = j === survey.goal ? -1 : j;
+  showAtlas(ribbon());
+});
+
+const medalColors = [
+  "#ffcd34",
+  "#80ded5",
+  "#ef6256",
+  "#53b3ff",
+  "#df8aff",
+  "#f3f5fa",
+];
+function crest() {
+  return (
+    '<span class="badgeIcon" style="background:' +
+    medalColors[save.mark] +
+    '">' +
+    save.driver.substring(0, 2).toUpperCase() +
+    "</span>"
+  );
+}
+function xpTrack() {
+  return (
+    '<div class="xpTrack"><div style="width:' + xpProgress() + '%"></div></div>'
+  );
+}
+function ribbon() {
+  let nav = [
+    ["home", "Drive"],
+    ["worlds", "World map"],
+    ["events", "Events"],
+    ["tour", "Career"],
+    ["garage", "Garage"],
+    ["showroom", "Dealership"],
+    ["settings", "Settings"],
+  ];
+  return (
+    '<header class="ribbon"><div class="wordmark"><i></i>APEX<span>GT</span></div><div class="row">' +
+    nav.map(([k, v]) => btn(v, "page", k, page === k ? "on" : "")).join("") +
+    "</div>" +
+    btn(
+      crest() +
+        "<span>" +
+        save.driver +
+        "　LV " +
+        level() +
+        xpTrack() +
+        "</span><b>" +
+        money(save.coins) +
+        " <i>CR</i></b>",
+      "page",
+      "profile",
+      "account",
+    ) +
+    iconKey("full","Toggle fullscreen",'data-a="fullscreen"',"expandView") +
+    "</header>"
+  );
+}
+function home(){return paddockHome()}
+function showcaseRail(i) {
+  let data = performanceData(i),
+    vals = [
+      ...data,
+      capacity(i),
+      Math.round((1 + spec(i)[3] * 0.06) * cars[i][5] * 89),
+    ];
+  return (
+    '<div class="fleetRail"><div class="specRail">' +
+    ["Speed cap", "Est. launch", "Grip", "Braking", "Nitro", "Handling"]
+      .map(
+        (s, j) =>
+          "<div><small>" +
+          s +
+          "</small><b>" +
+          vals[j] +
+          '</b><div><span style="width:' +
+          cl(Number(vals[j]) / [440, 18, 165, 19, 165, 150][j]) * 100 +
+          '%"></span></div></div>',
+      )
+      .join("") +
+    '</div><div class="carousel">' +
+    cars
+      .map((v, j) =>
+        btn(
+          '<div class="modelLabel">' +
+            v[0] +
+            "<span>" +
+            (save.own.includes(j) ? "✓" : v[2] + " CR") +
+            '</span></div><canvas data-preview="' +
+            j +
+            '" width="240" height="96"></canvas>',
+          "model",
+          j,
+          i === j ? "current" : "",
+        ),
+      )
+      .join("") +
+    "</div></div>"
+  );
+}
+function pauseDeck(g, p) {
+  let n = getGuide(),
+    left = n.goal
+      ? units(n.meters) + " to " + pois[g.path.at(-1).to]
+      : save.seen[id].length + " of " + points.length + " discovered";
+  return (
+    '<div class="pauseDeck"><div class="menuStack"><em>' +
+    map[0] +
+    "　/　" +
+    eventText(g.mode) +
+    "</em><h1>Paused</h1>" +
+    btn("Resume <span>ESC</span>", "page", "drive", "go") +
+    fullButton() +
+    btn("Restart " + (g.mode ? "event" : "drive"), "retry") +
+    btn("Change vehicle", "page", "swap") +
+    btn("World map <span>M</span>", "page", "gps") +
+    btn("Photo mode", "page", "photo") +
+    replayButton() +
+    btn("Recover car <span>R</span>", "recover") +
+    btn("Controls", "page", "controls") +
+    btn("Settings", "page", "settings") +
+    btn("Return to garage", "endgarage") +
+    btn("Main menu", "quit") +
+    "</div>" +
+    '<div class="pauseRight"><em>Session　 /　 ' +
+    fmt(g.t) +
+    "</em><h2>" +
+    cars[save.car][0] +
+    "</h2><small>" +
+    Math.round(100 - p.damage) +
+    "% body　 /　 " +
+    Math.round(p.fuel) +
+    "% fuel　 /　 "+Math.round(p.engine)+"% engine　 /　 "+Math.round(p.tire)+"% tyres　 /　 "+Math.round(p.suspension)+"% suspension　 /　 "+Math.round(100*(p.hydraulic??1))+"% brakes　 /　 "+Math.round(p.temperature??78)+'°C</small><canvas width="680" height="380" id="pauseGPS"></canvas><div class="row"><b>' +
+    n.road +
+    "</b><span>" +
+    left +
+    "</span></div></div></div>"
+  );
+}
+function cards() {
+  return (
+    '<div class="chooser"><em>Claim one bonus</em><div>' +
+    [
+      ["Credits", "+200 CR"],
+      ["Driver XP", "+300 XP"],
+      ["Next drive", "Full nitro"],
+    ]
+      .map(([s, v], i) =>
+        btn("<small>" + s + "</small><b>" + v + "</b>", "claim", i),
+      )
+      .join("") +
+    "</div></div>"
+  );
+}
+function finishDeck(g, p) {
+  let wreck = p.damage >= 100 || p.engine <= 0,
+    timeOut = g.over === "Time expired",
+    type = g.won
+      ? "gold"
+      : wreck
+        ? "wreck"
+        : timeOut
+          ? "timed"
+          : g.classified
+            ? "podium"
+            : "failed";
+  let title = g.won
+    ? g.rivals.length
+      ? "Race won"
+      : "Challenge complete"
+    : wreck
+      ? "Vehicle destroyed"
+      : timeOut
+        ? "Time expired"
+        : g.classified
+          ? "Race finished"
+          : "Mission failed";
+  let summary = g.won
+    ? g.record
+      ? "Personal best"
+      : "Finish confirmed"
+    : wreck
+      ? "Engine offline　 /　 Recovery required"
+      : timeOut
+        ? "Checkpoint " + g.ix + " of " + g.path.length + " reached"
+        : g.over;
+  let stats = [
+    ["Time", fmt(g.t)],
+    ["Distance", (g.trip / 1000).toFixed(2) + " km"],
+    ["Top speed", shownSpeed(g.peak)+" "+speedUnit()],
+    ["Drift", Math.floor(g.drift) + " m"],
+    ["Damage", Math.round(p.damage) + "%"],
+    ["Impacts", g.hits || 0],
+  ];
+  if (g.splits?.length) stats.push(["Fastest lap", fmt(min(...g.splits))]);
+  return (
+    '<div class="finishDeck ' +
+    type +
+    '"><div class="finishCopy"><em>' +
+    map[0] +
+    "　/　" +
+    eventText(g.mode) +
+    "</em><h1>" +
+    title +
+    '</h1>' + (wreck?'<p class="cause">'+g.over+(p.lastCrash?' · '+p.lastCrash.kind+' · '+p.lastCrash.energy+' kJ':'')+'</p>':'')+'<div class="keyline">' +
+    (g.finalPlace
+      ? "P" + g.finalPlace + " / " + (g.rivals.length + 1) + "　"
+      : "") +
+    summary +
+    '</div><div class="rowsOfStats">' +
+    stats
+      .map(([k, v]) => "<div><small>" + k + "</small><b>" + v + "</b></div>")
+      .join("") +
+    "</div>" +
+    '<div class="earnings"><b>+' +
+    money(g.earned) +
+    " CR</b><b>+" +
+    g.xpEarned +
+    " XP</b><small>LV " +
+    level() +
+    "</small></div>" +
+    xpTrack() +
+    raceReport(g, p) +
+    '<p class="reasons">' +
+    (g.recap.join("　·　 ") || "") +
+    "</p>" +
+    (g.won && save.pending
+      ? cards()
+      : g.card === 2
+        ? "<p>Full nitro reserved for your next drive.</p>"
+        : "") +
+    '<div class="outActs">' +
+    btn("Retry", "retry", "", "" + (g.won ? "" : "go")) +
+    btn("Continue", "resultContinue", "", g.won ? "go" : "") +
+    replayButton() +
+    (wreck ? btn("Repair & free roam", "rebuild") : "") +
+    (g.won && g.mode === 17 && save.series.length < 11
+      ? btn("Next stage", "stage", tourOrder[save.series.length])
+      : "") +
+    btn("Garage", "endgarage") +
+    btn("Main menu", "quit") +
+    "</div></div>" +
+    '<div class="stamp">' +
+    (g.finalPlace
+      ? "P" + g.finalPlace
+      : g.won
+        ? "✓"
+        : timeOut
+          ? "00"
+          : wreck
+            ? "×"
+            : "DNF") +
+    "</div></div>"
+  );
+}
+function career() {
+  return (
+    "<em>Career　 /　 " +
+    save.series.length +
+    ' of 11</em><h2>Summit tour</h2><p>Win each local challenge in order to open the next stage and receive 500 CR and 220 XP. Stage 3 awards the Terra RS and stage 10 awards the Astra HX. The Maharashtra finale awards the Sahyadri S and an extra 1,500 CR.</p><div class="stages">' +
+    tourOrder
+      .map((j, k) => {
+        let unlocked = k <= save.series.length,
+          done = save.series.includes(j);
+        return btn(
+          "<em>" +
+            seq(k + 1) +
+            "</em><b>" +
+            maps[j][0] +
+            "</b><span>" +
+            signature[j].name +
+            "</span><small>" +
+            (done ? "✓ Replay" : unlocked ? "Enter　↗" : "Locked") +
+            "</small>",
+          "stage",
+          j,
+          k === save.series.length ? "on" : "",
+          !unlocked,
+        );
+      })
+      .join("") +
+    "</div>"
+  );
+}
+function profilePanel() {
+  let records = Object.entries(save.bestTimes)
+    .map(([k, v]) => {
+      let [a, b] = k.split("-").map(Number);
+      return (
+        '<div class="line"><span>' +
+        maps[a][0] +
+        "　/　" +
+        (b === 17 ? signature[a].name : modes[b]) +
+        "</span><b>" +
+        fmt(v) +
+        "</b></div>" +
+        (save.laps[a + "-" + b]
+          ? "<small>Best lap　" + fmt(save.laps[a + "-" + b]) + "</small>"
+          : "")
+      );
+    })
+    .join("");
+  return (
+    "<em>Driver profile　/　" +
+    (storeOK ? "Local save" : "Session only") +
+    '</em><div class="row"><div class="row">' +
+    btn(crest(), "mark") +
+    '<input id="driverName" maxlength="18" value="' +
+    save.driver +
+    '" aria-label="Driver name">' +
+    btn("Save name", "rename") +
+    "</div><b>" +
+    money(save.coins) +
+    " CR</b></div><h2>Level " +
+    level() +
+    "　/　" +
+    save.xp +
+    " XP</h2>" +
+    xpTrack() +
+    "<p>" +
+    save.wins +
+    " wins　·　" +
+    save.stats.losses +
+    " losses　·　" +
+    save.stats.km.toFixed(1) +
+    " km driven　·　" +
+    Math.round(save.stats.peak) +
+    " km/h peak　·　" +
+    save.stats.crashes +
+    " impacts　·　" +
+    Object.values(save.tokens).flat().length +
+    " route tokens</p>" +
+    (save.pending ? cards() : "") +
+    '<div class="row">' +
+    btn(
+      save.login === today() ? "Check-in claimed" : "Claim daily 100 CR",
+      "login",
+      "",
+      "go",
+      save.login === today(),
+    ) +
+    btn("Summit tour　" + save.series.length + " / 11", "page", "tour") +
+    "</div><p>First daily win　 /　 " +
+    (save.day === today() ? "Claimed" : "150 CR & 65 XP") +
+    '　·　 Each new level earns 250 CR.</p><h2>Achievements</h2><div class="awards">' +
+    achievements
+      .map(
+        ([title, detail, fn, pay], i) =>
+          '<div class="' +
+          (save.badges.includes(i) ? "unlocked" : "") +
+          '"><b>' +
+          title +
+          "</b><span>" +
+          detail +
+          "</span><small>" +
+          (save.badges.includes(i) ? "✓ Earned" : pay + " CR + 75 XP") +
+          "</small></div>",
+      )
+      .join("") +
+    "</div><h2>Personal bests</h2>" +
+    (records || "<p>Complete a timed event to set a record.</p>") +
+    boards() +
+    '<h2>Save data</h2><div class="row">' +
+    btn("Export save", "backup") +
+    '<label class="fileLabel">Import save<input hidden id="restore" type="file" accept=".json,application/json"></label></div><p id="restoreStatus">Progress is stored in this browser. Export a copy before moving the file.</p>'
+  );
+}
+function controlsPanel() {
+  return (
+    glyph("keys")+'<em>Driving guide</em><h2>Controls</h2><div class="stages">' +
+    [
+      "Throttle",
+      "Brake / Reverse",
+      "Steer left",
+      "Steer right",
+      "Handbrake",
+      "Nitro",
+    ]
+      .map((name, i) => {
+        let k = ["KeyW", "KeyS", "KeyA", "KeyD", "Space", "ShiftLeft"][i];
+        return btn(
+          "<b>" +
+            name +
+            "</b><span>" +
+            (rebind === k ? "Press key" : save.binds[k] || k) +
+            "</span><small>Rebind</small>",
+          "bind",
+          k,
+        );
+      })
+      .join("") +
+    "</div><p>C　Change camera　 /　 L　Headlights　 /　 M　Route map　 /　 N　Nearby map<br>R　Return to road　 /　 Esc　Pause or resume　 /　 E　Service at a stop<br>Q and E　Shift down and up in manual mode</p><p>"+glyph("wheel")+" Hold the wide pedal to reverse. Tap the dial to hold throttle. Drag across the road to look around.</p><p>"+glyph("gamepad")+" Left stick steers. Right stick orbits. Use the triggers to drive, A to slide, B for nitro and the D-pad for lights, indicators and horn.</p>" +
+    keyDesk() +
+    btn("Reset driving keys", "resetKeys")
+  );
+}
+function displayPanel() {
+  let toggles = [
+    ["line", "Racing line"],
+    ["mirror", "Rear mirror"],
+    ["autoSky", "Changing weather in free roam"],
+  ];
+  return (
+    '<h2>Display & driving aids</h2><div class="optionRow">' +
+    fullButton() +
+    btn(
+      "Render scale　" + Math.round(save.scale * 100) + "%",
+      "cycle",
+      "scale",
+    ) +
+    btn(
+      "Follow speed　" + Math.round(save.follow * 100) + "%",
+      "cycle",
+      "follow",
+    ) +
+    btn(
+      "Map　" + ["Heading up", "North up", "Hidden"][save.mapMode],
+      "cycle",
+      "mapMode",
+    ) +
+    toggles
+      .map(([k, n]) => btn(n + "　" + (save[k] ? "On" : "Off"), "toggle", k))
+      .join("") +
+    "</div><p>Rear mirror appears on wide screens. Resolution scales the 3D view independently of the HUD.</p>"
+  );
+}
+function swapPanel() {
+  return (
+    "<em>Session　 /　 " +
+    map[0] +
+    "</em><h2>Change vehicle</h2><p>" +
+    (game.mode
+      ? "Choosing a different vehicle restarts this event."
+      : "Changing cars keeps your position and current route.") +
+    '</p><div class="grid">' +
+    save.own
+      .map((i) =>
+        btn(
+          "<em>" +
+            cars[i][1] +
+            "</em><b>" +
+            cars[i][0] +
+            "</b>" +
+            performanceData(i)[0] +
+            " km/h",
+          "swapCar",
+          i,
+          i === save.car ? "on" : "",
+          i === save.car,
+        ),
+      )
+      .join("") +
+    "</div>" +
+    btn("Leave session for showroom", "dealer")
+  );
+}
+function shortcuts(a, n) {
+  let i = Number(n);
+  switch (a) {
+    case "mark":
+      save.mark = (save.mark + 1) % medalColors.length;
+      break;
+    case "rename":
+      save.driver = goodName($("driverName").value);
+      break;
+    case "backup":
+      backup();
+      return true;
+    case "stage":
+      if (tourOrder.indexOf(i) <= save.series.length) travel(i, true);
+      return true;
+    case "cycle": {
+      let seqs = {
+          scale: [0.65, 0.85, 1, 1.15],
+          follow: [0.7, 1, 1.35],
+          mapMode: [0, 1, 2],
+        },
+        l = seqs[n];
+      save[n] = l[(l.indexOf(save[n]) + 1) % l.length];
+      if (n === "scale") size();
+      break;
+    }
+    case "fullscreen":
+      screenMode();
+      return true;
+    case "fullHelp":
+      fullHelp();
+      return true;
+    case "adaptive":
+      save.adapt = !save.adapt;
+      ratioTrim = 1;
+      size();
+      break;
+    case "touchChoice":
+      save[n] = (save[n] + 1) % 3;
+      break;
+    case "toggle":
+      save[n] = !save[n];
+      break;
+    case "model":
+      if (game && !save.own.includes(i)) {
+        park();
+        game = null;
+        spawn();
+      }
+      if (page === "showroom" || !save.own.includes(i)) {
+        page = "showroom";
+        preview = i;
+      } else save.car = i;
+      inspect = "orbit";
+      stock = false;
+      break;
+    case "claim":
+      claim(i);
+      break;
+    case "login":
+      if (save.login !== today()) {
+        save.login = today();
+        grant(null, 100, 0);
+        fxTone(550, 1270, 0.24);
+      }
+      break;
+    case "resetKeys":
+      save.binds = {};
+      save.bindings = {};
+      rewire = "";
+      rebind = "";
+      break;
+    case "dealer":
+      park();
+      if (game.mode === 17) weather = game.weatherBefore;
+      game = null;
+      spawn();
+      page = "showroom";
+      preview = save.car;
+      break;
+    case "swapCar":
+      if (save.own.includes(i)) {
+        save.car = i;
+        keep();
+        if (game.mode) {
+          weather = game.weatherBefore;
+          start(game.mode, game.target);
+          return true;
+        }
+        chassis(player);
+        player.n = min(player.n, capacity(i));
+        page = "drive";
+      }
+      break;
+    case "resultContinue":
+      if (game.mode === 17) weather = game.weatherBefore;
+      game = null;
+      spawn();
+      page = "events";
+      break;
+    default:
+      return false;
+  }
+  keep();
+  drawUI();
+  return true;
+}
+
+function drawUI() {
+  let scrolled =
+    ui.dataset.screen === page
+      ? ui.querySelector(".panel,aside")?.scrollTop
+      : 0;
+  if (scrolled && ["settings", "garage", "showroom", "controls"].includes(page))
+    requestAnimationFrame(() => {
+      let panel = ui.querySelector(".panel,aside");
+      if (panel) panel.scrollTop = scrolled;
+    });
+  if (page !== "worlds") ui.style.backgroundImage = "";
+  if (page === "drive" && ui.dataset.screen !== "drive") {
+    last = performance.now();
+    accumulator = 0;
+    deadline = 0;
+    resetPose();
+  }
+  lastStill = 0;
+  applyVisualOptions();
+  ui.classList.remove("trayOpen"); lookAround.active=false;lookAround.id=null;
+  clearTouches();
+  localLook = false;
+  ui.dataset.input = touchOn() ? "touch" : "keyboard";
+  if (page !== "drive" && soundRunning) audioGate(false);
+  let g = game,
+    p = player,
+    c = cars[save.car],
+    u = parts(),
+    html = "",
+    head = ribbon();
+  ui.dataset.screen = page;
+  ui.scrollTop = 0;
+  $("shade").style.display = g ? "none" : "block";
+  if (page === "pause") {
+    ui.innerHTML = pauseDeck(g, p);
+    drawNavigator($("pauseGPS"), 1);
+    return;
+  }
+  if (page === "end") {
+    ui.innerHTML = finishDeck(g, p);
+    return;
+  }
+  if (page === "swap") html = swapPanel();
+  if (page === "controls") html = controlsPanel();
+  if (page === "tour") html = career();
+  if (page === "profile") html = profilePanel();
+  if (page === "garage" || page === "showroom") {
+    $("shade").style.display = "none";
+    uiStudio(g ? "" : head);
+    return;
+  }
+  if (page !== "drive" && soundRunning) audioGate(false);
+  if (page === "drive") {
+    drivingScreen();
+    return;
+  }
+  if (page === "gps" || page === "expanded") {
+    largeNav();
+    return;
+  }
+  if (page === "photo" || page === "replay") {
+    mediaTools();
+    return;
+  }
+  if (page === "home") html = home();
+  if (page === "worlds") {
+    showAtlas(head);
+    return;
+  }
+  if (page === "events")
+    html =
+      touringCard() +
+      '<div class="grid">' +
+      modes
+        .map((n, i) =>
+          i === 17
+            ? ""
+            : btn("<b>" + n + "</b>" + descriptions[i], "choose", i),
+        )
+        .join("") +
+      "</div>";
+  if (page === "prep") html = eventCard();
+  if (page === "settings")
+    html =
+      '<h2>Settings</h2><div class="row">' +
+      btn("Weather · " + weatherNames[weather], "weather") +
+      btn("Time · " + times[time], "time") +
+      btn(muted ? "Sound off" : "Sound on", "mute") +
+      "</div><p>W / ↑ accelerate · S / ↓ brake and reverse · A / D steer · Space handbrake · Shift boost · C camera · R recover · M full map · N nearby map · L lights · Esc pause · E service</p><p>Discover a point in free roam to unlock fast travel. Stop near a fuel station or workshop to service your car.</p>";
+  if (page === "settings")
+    html +=
+      "<h2>Graphics　 /　 " +
+      profiles[save.pro.presetName] +
+      '</h2><div class="optionRow">' +
+      profiles
+        .slice(0, 6)
+        .map((s, i) =>
+          btn(s, "preset", i, i === save.pro.presetName ? "on" : ""),
+        )
+        .join("") +
+      "</div>";
+  if (page === "settings")
+    html +=
+      '<div class="grid">' +
+      Object.keys(gfx)
+        .map((k, i) =>
+          btn(
+            [
+              "Textures",
+              "AA / render scale",
+              "Scenery & terrain",
+              "Shadows",
+              "Draw distance",
+              "Reflections",
+              "Ambient occlusion",
+              "Post-processing",
+            ][i] +
+              " · " +
+              ["Low", "Medium", "High", "Ultra"][gfx[k]],
+            "graphics",
+            k,
+          ),
+        )
+        .join("") +
+      "</div>";
+  if (page === "settings")
+    html += controlDesk() + displayPanel() + touchOptions() + prefs() + mixer();
+  ui.innerHTML =
+    (g ? "" : head) +
+    (page === "home"
+      ? html
+      : (g ? '<div class="cover">' : "") +
+        '<section class="panel">' +
+        html +
+        (g
+          ? '<div class="bottomActions">' +
+            btn("Back to pause", "page", "pause") +
+            btn("Resume drive", "page", "drive", "go") +
+            "</div>"
+          : "") +
+        "</section>" +
+        (g ? "</div>" : ""));
+  if ($("trackName"))
+    $("trackName").textContent = localSong?.title || "None selected";
+  if ($("layout")) {
+    mapScale = 1;
+    panX = panY = bearing = 0;
+    plot($("layout"));
+  }
+}
+function service() {
+  return [0, 1, 3, 5, 6, 8].find(
+    (i) => dist(player, points[i]) < 24 && abs(player.v) < 2,
+  );
+}
+function drivingScreen() {
+  guide = null;
+  smoothSpeed = abs(player.v) * 3.6;
+  ui.innerHTML =
+    '<canvas hidden width="960" height="540" id="windGlass"></canvas>' +
+    (save.pro.stats ? '<small id="performance"></small>' : "") +
+    `${save.mirror && !touchOn() ? '<div id="rearGlass"></div>' : ""}<div id="dash" hidden><span id="dial"></span><div id="wheel"><div>APEX</div></div></div>
+<div class="gpsPod" ${save.mapMode === 2 ? "hidden" : ""}><div class="maneuver" id="maneuver"><b id="arrow"></b><div><strong id="turn"></strong><div id="next"></div></div></div>
+<button aria-label="Open nearby map" data-a="page" data-n="expanded" class="miniShell"><canvas width="434" height="340" id="mini"></canvas><span id="compass"></span><span id="roadName"></span></button>
+<div class="navStrip"><span id="eta"></span><div>${btn("−", "miniZoom", 0.8)}${btn("+", "miniZoom", 1.22)}${btn("GPS", "page", "gps")}</div></div></div>
+<div class="raceLine"><em id="eventTitle"></em><strong id="objective"></strong><div id="timer"></div><div class="progressline"><div id="eventFill"></div></div></div>
+${cockpitTools()}
+<div id="toast"></div><div id="count"></div>
+<div class="speedPod"><canvas id="tach" width="560" height="374"></canvas><div id="speedLimit"></div><div class="readout"><span id="gearNum"></span><b id="speed"></b><small>KM/H</small></div><div id="rpmText"></div><div id="signals"></div><div id="nitroLine"><span id="nitroFill"></span></div></div>
+<div class="telemetry"><div id="surface"></div><div id="status"></div><div id="service"></div></div>
+<div id="controlSlot">${inputs()}</div>`;
+  hud();
+}
+function tachometer(p) {
+  let x = $("tach").getContext("2d");
+  x.clearRect(0, 0, 560, 374);
+  x.save();
+  x.translate(280, 286);
+  let start = PI * 0.947,
+    span = PI * 1.106;
+  for (let i = 0; i < 80; i++) {
+    let angle = start + (i * span) / 80;
+    x.beginPath();
+    x.arc(0, 0, 225, angle, angle + (span * 0.83) / 80);
+    x.lineWidth = i % 10 ? 13 : 21;
+    x.strokeStyle =
+      i < p.rpm / ((p.spec?.rpm || 8000) / 80)
+        ? i >= 72
+          ? "#ff633d"
+          : p.boost
+            ? "#54e5f6"
+            : "#f9fcff"
+        : i >= 72
+          ? "#943d32"
+          : "#67727c";
+    x.stroke();
+  }
+  x.font = "bold 22px Arial";
+  x.textBaseline = "middle";
+  x.textAlign = "center";
+  for (let j = 0; j <= 8; j++) {
+    let a = start + (span * j) / 8;
+    x.fillStyle = j >= 7 ? "#ff865d" : "#e0e6e9";
+    x.fillText(
+      Math.round((j * (p.spec?.rpm || 8000)) / 800) / 10,
+      192 * cos(a),
+      192 * sin(a),
+    );
+  }
+  x.restore();
+}
+function headlights() {
+  return (
+    lightOverride === 1 || (lightOverride===0 && player?.inBore) ||
+    (lightOverride === 0 &&
+      ([2, 3, 4].includes(time) ||
+        weather >= 2 ||
+        (time === 0 && sin(((clock / 180 + 0.24) % 1) * 2 * PI) < 0.22)))
+  );
+}
+function hud() {
+  let p = player,
+    g = game,
+    n = getGuide(),
+    s = service(),
+    v = hypot(p.vx, p.vz) * 3.6;
+  smoothSpeed += cl(v - smoothSpeed, -18, 18) * 0.76;
+  if (abs(v - smoothSpeed) < 1) smoothSpeed = v;
+  $("speed").textContent = shownSpeed(smoothSpeed);
+  ui.querySelector(".readout small").textContent=speedUnit();
+  $("gearNum").textContent = p.gear < 0 ? "R" : p.gear;
+  $("rpmText").textContent =
+    (options.manual ? "MT" : "AT") + "　" + Math.round(p.rpm) + " RPM";
+  $("speedLimit").hidden = !n.limit;
+  $("speedLimit").textContent=shownSpeed(n.limit);
+  $("speedLimit").className = n.limit && v > n.limit + 2 ? "over" : "";
+  $("signals").innerHTML = [
+    p.hand ? "P BRAKE" : "",
+    p.absOn ? "ABS" : "",
+    p.tcOn ? "TCS" : "",
+    p.stable ? "ESC" : "",
+    headlights() ? "LIGHTS" : "",
+    signalMode !== 0 && sin(performance.now() * 0.01) > 0
+      ? signalMode > 0
+        ? "▶"
+        : "◀"
+      : "",
+    p.boost ? "BOOST" : "",
+  ]
+    .filter(Boolean)
+    .join("　");
+  $("nitroFill").style.width = (100 * p.n) / capacity(save.car) + "%";
+  $("eventTitle").textContent =
+    eventText(g.mode) +
+    (g.rivals.length ? "　P" + rank(g) + " / " + (g.rivals.length + 1) : "");
+  let mission = signature[id],
+    counter =
+      g.mode === 18
+        ? g.rivals.every((r) => r.out)
+          ? "Finish the race"
+          : "Cut in " + Math.ceil(max(0, g.knockAt - g.t)) + " s"
+        : g.mode === 19
+          ? ["Reach 36 km/h", "Brake to a stop", "Cross the first gate"][
+              g.lesson
+            ]
+          : g.mode === 4 || (g.mode === 17 && mission.drift)
+            ? Math.round(g.drift) +
+              " / " +
+              (g.mode === 4 ? 80 : mission.drift) +
+              " m slide"
+            : g.mode === 5 || (g.mode === 17 && mission.speed)
+              ? shownSpeed(g.peak)+" / "+shownSpeed(g.mode===5?155:mission.speed)+" "+speedUnit()
+              : g.police
+                ? "Patrol " +
+                  Math.round(g.police.margin) +
+                  " m · " +
+                  Math.floor((g.police.capture / 3) * 100) +
+                  "% held"
+                : g.mode === 12
+                  ? "Lap " + min(2, 1 + g.splits.length) + " / 2"
+                  : g.mode
+                    ? "Gate " + g.ix + " / " + g.path.length
+                    : "";
+  $("objective").textContent = counter || (!g.mode ? districtOf(p.x,p.z) : "");
+  $("timer").textContent =
+    (g.mode
+      ? isFinite(g.limit)
+        ? "Remaining " + fmt(g.limit - g.t)
+        : fmt(g.t)
+      : "") +
+    (g.mode && counter && !counter.includes("Gate")
+      ? "　Gate " + g.ix + "/" + g.path.length
+      : "") +
+    (g.splits?.length ? "　Best " + fmt(min(...g.splits)) : "") +
+    (g.earned ? "　+" + g.earned + " CR" : "");
+  $("eventFill").parentElement.hidden = !g.mode;
+  $("eventFill").style.width = cl(1 - n.meters / max(1, g.length)) * 100 + "%";
+  $("maneuver").hidden = !n.goal;
+  $("arrow").textContent = n.arrow;
+  $("turn").textContent =
+    n.turn + (n.distance ? " · " + units(n.distance).replace(" ", " ") : "");
+  $("next").textContent = n.next || "";
+  $("roadName").textContent = n.road;
+  $("compass").textContent = compass(p.yaw);
+  $("eta").textContent = n.goal
+    ? units(n.meters) +
+      " · " +
+      Math.floor(n.eta / 60) +
+      "m " +
+      Math.floor(n.eta % 60) +
+      "s"
+    : map[0];
+  $("surface").textContent =
+    (p.surface || "Asphalt") +
+    "　 /　 " +
+    (weather === 4 && id === 5
+      ? "Blizzard"
+      : weather === 4 && id === 3
+        ? "Sandstorm"
+        : weatherNames[weather]);
+  $("status").innerHTML=statusHUD(p);
+  $("status").title="Engine "+Math.round(p.engine)+"% · Tyres "+Math.round(p.tire)+"% · Suspension "+Math.round(p.suspension)+"%";
+  for(let k of ui.querySelectorAll("[data-a=turn]"))k.classList.toggle("active",Number(k.dataset.n)===signalMode);
+  $("toast").textContent = performance.now() < until ? notice : "";
+  $("count").textContent =
+    g.t < 0 ? Math.ceil(-g.t) : g.mode && g.t < 0.65 ? "GO" : "";
+  $("dash").hidden = true;
+  if (camera===2||camera===8) {
+    $("wheel").style.transform = "rotate(" + p.steer * 75 + "deg)";
+    $("dial").textContent = Math.round(v) + " km/h　" + p.gear;
+  }
+  let label =
+    s == null
+      ? ""
+      : s === 1
+        ? "Refuel"
+        : s === 3
+          ? "Repair"
+          : s === 5
+            ? "Rest"
+            : s === 8
+              ? g.mode
+                ? ""
+                : "Dealer"
+              : "Service";
+  if ($("service").dataset.last !== label) {
+    $("service").innerHTML = label ? btn("E · " + label, "service") : "";
+    $("service").dataset.last = label;
+  }
+  drawNavigator($("mini"), 0);
+  tachometer(p);
+  rainGlass();
+}
