@@ -46,7 +46,7 @@ function migratePro(d, raw) {
         {
           resolution: 2160,
           fov:88, cameraGain:2,
-          limit: 120,
+          limit: 144,
           dead: 0.4,
           steering: 3,
           padLift: 100,
@@ -55,13 +55,14 @@ function migratePro(d, raw) {
           particles: 2,
           roomLight: 2,
           light: 2,
-          presetName: 6,
+          presetName: 7,
         }[k] || 1,
       );
   }
+  for(const key of ["presetName","steering","particles","light","roomLight"])d.pro[key]=Math.floor(d.pro[key]);
   if (![0, 720, 1080, 1440, 2160].includes(d.pro.resolution))
     d.pro.resolution = 0;
-  if (![0, 30, 60, 120].includes(d.pro.limit)) d.pro.limit = 60;
+  if (![0, 30, 60, 90, 120, 144].includes(d.pro.limit)) d.pro.limit = 60;
   d.pro.fov=cl(d.pro.fov,44,88);
   d.pro.hud = cl(d.pro.hud, 0.75, 1.35);
   d.pro.opacity = cl(d.pro.opacity, 0.32, 1);
@@ -165,9 +166,8 @@ let previousFrame = null,
   trackLog = [],
   reel = { at: 0, rate: 1, angle: 0, prior: "pause" },
   lens = { distance: 7.6, lift: 2.1, fov: 43, dx: 0, dz: 0, dof: 0.65 };
-function pose(p) {
-  let v = {};
-  for (let k of [
+const reusablePose={},renderPose={};
+const poseKeys=[
     "x",
     "y",
     "z",
@@ -187,15 +187,19 @@ function pose(p) {
     "wheelSteer",
     "yawRate",
     "spin",
-  ])
-    v[k] = p[k] || 0;
+  "phase0","phase1","phase2","phase3","strut0","strut1","strut2","strut3","ax","ay","sideSlip","shift"
+];
+function pose(p,v={}){
+  for(let k of poseKeys)v[k]=p[k]||0;
   return v;
 }
 function resetPose() {
-  previousFrame = null;
+  previousFrame=null;for(const key in renderPose)delete renderPose[key];
 }
 function beginSession() {
+  trafficGrid.clear();resetPacing();
   chassis(player);
+  smallAudioList.length=0;nextSpatialRefresh=-1;
   updateWeather(0, true);
   game.knockAt = 38;
   trackLog = [];
@@ -208,7 +212,9 @@ function recordPose() {
   lastRecorded = game.t;
   let sample = pose(player);
   sample.t = game.t;
-  sample.crush = [...player.crush];sample.corners=player.corners.slice();sample.dents=player.dents.map(d=>({...d}));
+  const latest=trackLog[trackLog.length-1];
+  if(latest&&latest.damage===player.damage){sample.crush=latest.crush;sample.corners=latest.corners;sample.dents=latest.dents}
+  else{sample.crush=player.crush.slice();sample.corners=player.corners.slice();sample.dents=player.dents.map(d=>({...d}))}
   sample.police = game.police
     ? {
         x: game.police.x,
@@ -221,7 +227,7 @@ function recordPose() {
     .filter((a) => !a.done && dist(player, a) < 180)
     .slice(0, 18)
     .map((a) => ({
-      x: a.x,
+      actor:a.uid??a.name,x:a.x,
       y: a.y,
       z: a.z,
       v: a.v,
@@ -233,37 +239,31 @@ function recordPose() {
   trackLog.push(sample);
   if (trackLog.length > 600) trackLog.shift();
 }
-function between(a, b, alpha) {
-  let out = { ...b };
-  for (let k of [
-    "x",
-    "y",
-    "z",
-    "roll",
-    "pitch",
-    "yaw",
-    "heave",
-    "steer",
-    "wheelArc",
-    "wheelSteer",
-  ])
-    out[k] = mix(a[k] || 0, b[k] || 0, alpha);
+function between(a,b,alpha,target={}){
+  const out=Object.assign(target,b);
+  for(let k of poseKeys){
+    if(k==="gear"||k==="brake"||k==="boost"||k==="damage"||k==="hit")continue;
+    const from=a[k]||0,to=b[k]||0;
+    out[k]=k==="yaw"?from+wrappedAngle(to-from)*alpha:mix(from,to,alpha);
+  }
   return out;
 }
 function viewPose(frac, dt) {
   if (page !== "replay" || trackLog.length < 2)
     return page === "drive" && previousFrame
-      ? between(previousFrame, player, frac)
+      ? between(previousFrame,player,frac,renderPose)
       : player;
   let span = trackLog.at(-1).t - trackLog[0].t;
   reel.at = (reel.at + dt * reel.rate) % max(span, 0.001);
-  let k = max(
-      1,
-      trackLog.findIndex((o) => o.t >= trackLog[0].t + reel.at),
-    ),
-    a = trackLog[k - 1],
-    b = trackLog[k],
-    v = between(a, b, cl((reel.at + trackLog[0].t - a.t) / (b.t - a.t)));
+  let lo=1,hi=trackLog.length-1,stamp=trackLog[0].t+reel.at;
+  while(lo<hi){let mid=(lo+hi)>>1;if(trackLog[mid].t<stamp)lo=mid+1;else hi=mid}
+  const a=trackLog[lo-1],b=trackLog[lo],blend=cl((stamp-a.t)/max(.00001,b.t-a.t));
+  const v=between(a,b,blend);
+  v.actors=b.actors.map(n=>{
+    const old=a.actors.find(m=>m.actor===n.actor);
+    if(!old||dist2(old,n)>180)return n;
+    return {...n,x:mix(old.x,n.x,blend),y:mix(old.y,n.y,blend),z:mix(old.z,n.z,blend),ang:old.ang+wrappedAngle(n.ang-old.ang)*blend};
+  });
   if ($("scrub")) $("scrub").value = Math.floor((1000 * reel.at) / span);
   return { ...player, ...v };
 }
@@ -559,7 +559,7 @@ function normalizeSave(raw) {
     raw.mirror ?? (!mobileGPU && (navigator.hardwareConcurrency || 6) >= 6);
   d.mapMode = whole(raw.mapMode, 2);
   d.follow = [0.7, 1, 1.35].includes(raw.follow) ? raw.follow : 1;
-  d.scale = [0.65, 0.85, 1, 1.15].includes(raw.scale) ? raw.scale : 1;
+  d.scale = [0.65, 0.84, 0.85, 1, 1.15].includes(raw.scale) ? raw.scale : 1;
   d.pending = !!raw.pending;
   d.autoSky = !!raw.autoSky;
   d.standings = restoreStandings(raw.standings);
@@ -583,10 +583,20 @@ try {
   storeOK = false;
 }
 save ??= normalizeSave({});
-function keep() {
+let deferredSave=0;
+function keep(){
+  if(page==="drive"&&!document.hidden){
+    if(!deferredSave)deferredSave=setTimeout(flushSave,350);
+    return;
+  }
+  flushSave();
+}
+function flushSave(){
+  clearTimeout(deferredSave);deferredSave=0;
   try {
     let str = JSON.stringify(save),
       old = localStorage.apexWorld;
+    if(old===str)return;
     if (old && old !== str) {
       try {
         let prior = JSON.parse(old);
@@ -705,3 +715,5 @@ function solid(x, z, w, d, kind) {
     z + d + 5,
   );
 }
+
+;

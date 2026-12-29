@@ -97,11 +97,7 @@ function getGuide() {
     eta: 0,
   };
   if (goal) {
-    let routeNow = itinerary(r, goal.to),
-      steps = routeNow.legs;
-    if(g.mode && goal.e===r.e){
-      steps=[{...goal,from:r.s,end:goal.dir>0?goal.e.length:0}];
-    }
+    let steps=g.mode&&goal.e===r.e?[{...goal,from:r.s,end:goal.dir>0?goal.e.length:0}]:itinerary(r,goal.to).legs;
     let old = guide?.steps || [],
       rerouted =
         guide?.goal?.to === goal.to &&
@@ -193,72 +189,57 @@ function drawNavigator(canvas, kind) {
   let cx = mini || expand ? p.x : 0,
     cz = mini || expand ? p.z : 0,
     step = mini ? 64 : 100,
-    range = hypot(w + abs(panX), h + abs(panY)) / sc;
-  if (!mini || mapLayer) {
-    for (
-      let x = max(-2700, Math.floor((cx - range) / step) * step);
-      x < min(2700, cx + range);
-      x += step
-    )
-      for (
-        let z = max(-2700, Math.floor((cz - range) / step) * step);
-        z < min(2700, cz + range);
-        z += step
-      ) {
-        let y = ground(x, z);
-        ctx.fillStyle =
-          river(x, z) < 0
-            ? "#154666"
-            : mapLayer
-              ? "hsl(" +
-                [205, 161, 153, 38, 128, 199, 165, 210, 69, 156, 102][id] +
-                ",24%," +
-                cl(18 + y * 0.13, 10, 42) +
-                "%)"
-              : "#162632";
-        ctx.fillRect(x * sc, z * sc, step * sc + 1, step * sc + 1);
+    range=mini?hypot(w,h)*.66/sc:hypot(w+abs(panX),h+abs(panY))/sc;
+  if(!mini||mapLayer){
+    if(!canvas.terrainLayer||canvas.layer!==mapLayer||canvas.region!==id){
+      const cache=document.createElement("canvas");
+      cache.width=cache.height=Math.ceil(5400/step);
+      const x=cache.getContext("2d");
+      for(let i=0;i<cache.width;i++)for(let j=0;j<cache.height;j++){
+        let a=i*step-2700,b=j*step-2700;
+        x.fillStyle=river(a,b)<0?"#154666":mapLayer?
+          "hsl("+[205,161,153,38,128,199,165,210,69,156,102][id]+",24%,"+cl(18+ground(a,b)*.13,10,42)+"%)":"#162632";
+        x.fillRect(i,j,1,1);
       }
+      canvas.terrainLayer=cache;canvas.layer=mapLayer;canvas.region=id;
+    }
+    let w=canvas.terrainLayer.width*step*sc;
+    ctx.drawImage(canvas.terrainLayer,-2700*sc,-2700*sc,w,w);
   }
   ctx.lineJoin = ctx.lineCap = "round";
-  function track(e, from, to) {
-    ctx.beginPath();
-    let q = sample(e, from);
-    ctx.moveTo(q.x * sc, q.z * sc);
-    let s = from,
-      dir = to > from ? 1 : -1;
-    for (let i = 0; i < e.ps.length + 2 && abs(s - to) > 0.01; i++) {
-      s += dir * min(abs(to - s), max(7, 12 / sc));
-      q = sample(e, s);
-      ctx.lineTo(q.x * sc, q.z * sc);
+  function onScreen(e){return !mini&&!expand||e.highX>=cx-range&&e.lowX<=cx+range&&e.highZ>=cz-range&&e.lowZ<=cz+range}
+  ctx.save();ctx.scale(sc,sc);
+  function roadPath(e){
+    if(!e.path2d){
+      const line=new Path2D();line.moveTo(e.ps[0].x,e.ps[0].z);
+      for(let j=1;j<e.ps.length;j++)line.lineTo(e.ps[j].x,e.ps[j].z);
+      e.path2d=line;
     }
+    return e.path2d;
   }
-  for (let pass of [0, 1])
-    for (let e of edges) {
-      if (
-        (mini || expand) &&
-        !e.ps.some((q) => abs(q.x - cx) < range && abs(q.z - cz) < range)
-      )
-        continue;
-      track(e, 0, e.length);
-      ctx.lineWidth = cl(e.w * sc * 2, mini ? 6 : 3, 34) + (pass ? 0 : 3);
-      ctx.strokeStyle = pass
-        ? e.kind === "dirt"
-          ? "#a38662"
-          : e.w >= 8
-            ? "#9ba8af"
-            : "#627785"
-        : "#0c1720";
-      ctx.stroke();
+  for(let pass=0;pass<2;pass++)for(const e of edges){
+    if(!onScreen(e))continue;
+    ctx.lineWidth=(cl(e.w*sc*2,mini?6:3,34)+(pass?0:3))/sc;
+    ctx.strokeStyle=pass?(e.kind==="dirt"?"#a38662":e.w>=8?"#9ba8af":"#627785"):"#0c1720";
+    ctx.stroke(roadPath(e));
+  }
+  for(const a of n.steps){
+    if(!onScreen(a.e))continue;
+    let e=a.e,lo=min(a.from,a.end),hi=max(a.from,a.end);
+    let path;
+    if(lo===0&&hi===e.length)path=roadPath(e);
+    else{
+      path=new Path2D();
+      const start=sample(e,lo,0,{},false),end=sample(e,hi,0,{},false);
+      path.moveTo(start.x,start.z);
+      for(let i=Math.floor(lo/e.step)+1;i<e.ps.length&&i*e.step<hi;i++)path.lineTo(e.ps[i].x,e.ps[i].z);
+      path.lineTo(end.x,end.z);
     }
-  for (let a of n.steps) {
-    track(a.e, a.from, a.end);
-    ctx.lineWidth = mini ? 11 : 8;
-    ctx.strokeStyle = "#092f3d";
-    ctx.stroke();
-    ctx.strokeStyle = save.pro.accessible ? "#68bcff" : "#65ecbb";
-    ctx.lineWidth = mini ? 6 : 4.5;
-    ctx.stroke();
+    ctx.lineWidth=(mini?11:8)/sc;ctx.strokeStyle="#092f3d";ctx.stroke(path);
+    ctx.strokeStyle=save.pro.accessible?"#68bcff":"#65ecbb";
+    ctx.lineWidth=(mini?6:4.5)/sc;ctx.stroke(path);
   }
+  ctx.restore();
   let pins = ["G", "F", "◆", "+", "★", "P", "S", "▲", "D", "◇"];
   canvas.pins = [];
   for (let [ix, leg] of g.path.slice(g.ix + 1).entries()) {
@@ -271,6 +252,7 @@ function drawNavigator(canvas, kind) {
     ctx.stroke();
   }
   for (let q of points) {
+    if(mini&&dist2(p,q)>range*range)continue;
     let dest = q.i === n.goal?.to,
       found = save.seen[id].includes(q.i),
       x = q.x * sc,
@@ -279,8 +261,11 @@ function drawNavigator(canvas, kind) {
     ctx.save();
     ctx.translate(x, z);
     ctx.rotate(mini ? (save.mapMode === 1 ? 0 : PI - p.yaw) : -bearing);
-    let m = ctx.getTransform();
-    canvas.pins.push([m.e, m.f, q.i]);
+    if(!mini){let m=ctx.getTransform();canvas.pins.push([m.e,m.f,q.i])}
+    if(dest&&mini&&!deviceBudget.reduced.matches){
+      const radius=22+2*sin(game.t*4);
+      ctx.beginPath();ctx.arc(0,0,radius,0,2*PI);ctx.strokeStyle="#ffd491a8";ctx.lineWidth=2;ctx.stroke();
+    }
     ctx.beginPath();
     ctx.arc(0, 0, dest ? 18 : mini ? 12 : 11, 0, PI * 2);
     ctx.fillStyle = dest
@@ -308,7 +293,7 @@ function drawNavigator(canvas, kind) {
     ctx.restore();
   }
   for (let a of [...traffic, ...g.rivals, ...(g.police ? [g.police] : [])]) {
-    if (a.done) continue;
+    if(a.done||a.sleeping||mini&&dist2(a,p)>range*range) continue;
     if (!mini && !expand && traffic.includes(a)) continue;
     ctx.beginPath();
     ctx.arc(
@@ -343,6 +328,24 @@ function mapInput(el, e) {
     y = ((e.clientY - box.top) * el.height) / box.height;
   let pin = el.pins?.find((a) => hypot(a[0] - x, a[1] - y) < 20);
   if (pin && !game.mode) act("route", pin[2]);
+}
+let navMotion=null;
+function easeAtlas(scale,rotation,x,y){
+  let el=$("atlas");
+  if(!el)return;
+  const a=mapScale,b=bearing,c=panX,d=panY,start=performance.now();
+  if(navMotion)cancelAnimationFrame(navMotion.frame);
+  navMotion={scale,rotation,frame:0};
+  const step=now=>{
+    if(!el.isConnected){navMotion=null;return}
+    const t=deviceBudget.reduced.matches?1:cl((now-start)/195);
+    const k=1-(1-t)**3;
+    mapScale=mix(a,scale,k);bearing=mix(b,rotation,k);panX=mix(c,x,k);panY=mix(d,y,k);
+    drawNavigator(el,page==="expanded"?1:2);
+    if(t<1)navMotion.frame=requestAnimationFrame(step);
+    else navMotion=null;
+  };
+  navMotion.frame=requestAnimationFrame(step);
 }
 function mapTools() {
   return (
@@ -480,3 +483,5 @@ function reliefMap(canvas,guide,nearby){
   c.beginPath();c.moveTo(0,18);c.lineTo(12,-13);c.lineTo(0,-7);c.lineTo(-12,-13);c.closePath();
   c.strokeStyle='#10212a';c.lineWidth=3;c.stroke();c.fillStyle='#ffb536';c.fill();c.restore();
 }
+
+;

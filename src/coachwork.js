@@ -219,3 +219,5 @@ function speedTable(e,s){
   if(!e.table)return 0;
   return .078*smoothBand(1-abs(s-e.table)/1.43);
 }
+
+;

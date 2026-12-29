@@ -75,6 +75,7 @@ function chassis(p) {
   p.vy = p.yawRate = p.rollRate = p.heave = p.damper = p.air = p.spin = 0;
   p.wheelArc = 0;
   p.contact = Array.from({ length: 4 }, () => ({
+    phase:0,omega:0,heat:0,
     y: 0,
     rate: 0,
     load: 0,
@@ -100,11 +101,14 @@ function groundContact(x, z, r) {
   let h = land(x, z) + 0.21;
   return id === 5 ? max(sea(), h) : h;
 }
+const floorOffsets=new Float64Array(4),wheelRoad={},centreRoad={},gateRoad={};
+const compounds=[[1,1,1,1],[1.095,.78,.77,.66],[.95,1.18,.9,.95],[.87,1.01,1.37,1.45]];
+const gripBase={Ice:.2,Snow:.54,Sand:.44,Gravel:.7,Mud:.43,Stone:.87,Asphalt:1.08};
 function driveStep(p, g, dt) {
   if (!p.spec) chassis(p);
   let q = p.spec,
     c = cars[save.car],
-    r = near(p.x, p.z),
+    r = near(p.x,p.z,centreRoad),
     on = !!r.e && r.d <= r.e.w,
     trail = on && r.e.kind === "dirt",
     ice = id === 5 && !on && river(p.x, p.z) < 0;
@@ -161,22 +165,8 @@ function driveStep(p, g, dt) {
           : wet
             ? "Wet asphalt"
             : "Asphalt";
-  let mu = {
-    Ice: 0.2,
-    Snow: 0.54,
-    Sand: 0.44,
-    Gravel: 0.7,
-    Mud: 0.43,
-    Stone: 0.87,
-    Asphalt: 1.08,
-    "Wet asphalt": 1.08 - 0.34 * rain,
-  }[p.surface];
-  let tread = [
-    [1, 1, 1, 1],
-    [1.095, 0.78, 0.77, 0.66],
-    [0.95, 1.18, 0.9, 0.95],
-    [0.87, 1.01, 1.37, 1.45],
-  ][q.tyre];
+  let mu=gripBase[p.surface]??(1.08-.34*rain);
+  let tread=compounds[q.tyre]||compounds[0];
   let compound = tread[ice || id === 5 ? 3 : !on || trail ? 2 : wet ? 1 : 0];
   let aqua =
     cl((s - 23) / 27) *
@@ -196,7 +186,7 @@ function driveStep(p, g, dt) {
     steeringHelp = arcade || options.assist || controls.steerAssist;
   let fwd = q.L * (1 - q.bias),
     back = q.L * q.bias;
-  let heights = [],
+  let heights=floorOffsets, camber=on?arcBank(r.e,r.s):0,
     floor = groundContact(p.x, p.z, r),
     fd = 0,
     bank = 0;
@@ -208,10 +198,10 @@ function driveStep(p, g, dt) {
     let y =
       on && !r.e.table && r.d < r.e.w - 2.7
         ? ground(wx, wz) +
-          arcBank(r.e, r.s) *
+          camber *
             ((wx - r.x) * -cos(r.ang) + (wz - r.z) * sin(r.ang))
-        : groundContact(wx, wz);
-    heights.push(cl(y - floor, -0.82, 0.82));
+        : groundContact(wx,wz,near(wx,wz,wheelRoad));
+    heights[j]=cl(y-floor,-.82,.82);
     fd += ((j < 2 ? 1 : -1) * heights[j]) / (q.L * 2);
     bank += ((j % 2 ? 1 : -1) * heights[j]) / 3.24;
   }
@@ -224,7 +214,7 @@ function driveStep(p, g, dt) {
   p.steer = mix(
     p.steer,
     cl(intendedSteer, -1, 1),
-    1 - Math.exp(-dt * (turn ? 6.4 : 10)),
+    -Math.expm1(-dt*(turn?Math.sign(turn)!==Math.sign(p.steer)?15:10.8:15.6)),
   );
   let wheel = -p.steer * scale + p.align * 0.038;
   p.wheelSteer = wheel;
@@ -341,9 +331,9 @@ function driveStep(p, g, dt) {
     o.slip = mix(o.slip, cl(slip), cl(dt * 15));
     if (slip > 0 && brake && s > 3 && (controls.abs || options.assist)) {
       p.absOn = true;
-      longitudinal *= (0.92 * grip) / abs(longitudinal);
+      longitudinal *= (.92*grip)/max(.0001,abs(longitudinal));
     }
-    if (slip > 0 && drive && (controls.tcs || options.assist) && !hand) {
+    if (slip > 0 && !brake && drive && (controls.tcs || options.assist) && !hand) {
       p.tcOn = true;
       longitudinal *= (0.91 * grip) / abs(longitudinal);
     } else if (drive) spin = max(spin, o.slip);
@@ -351,6 +341,15 @@ function driveStep(p, g, dt) {
       local = v - p.yawRate * b,
       side = l + p.yawRate * a - local * Math.tan(steer);
     let slipAngle = Math.atan2(side, max(3.5, abs(local)));
+    // Angular velocity follows the longitudinal contact speed, braking slip and driven axle.
+    const blocked=hand&&!front;
+    const idleRoll=local*(1-cl(o.slip*(brake?(p.absOn?.12:.86):0)));
+    const driveSpin=drive&&!p.tcOn?Math.sign(drive)*o.slip*min(24,5+abs(drive)/660):0;
+    const targetOmega=blocked?0:inAir?o.omega*Math.exp(-dt*.3):idleRoll/q.radius+driveSpin;
+    o.omega=approach(o.omega,targetOmega,blocked?38:29,dt);
+    o.phase+=dt*o.omega;
+    o.heat=cl(o.heat+dt*(min(grip,brake)*abs(local)/310000-(.059+s*.0027+rain*.15)*o.heat));
+    p["phase"+j]=o.phase;p["strut"+j]=o.y;
     o.angle = slipAngle;
     let longitudinalLimit = grip * (1 - 0.13 * o.slip),
       X = cl(longitudinal, -longitudinalLimit, longitudinalLimit);
@@ -392,23 +391,26 @@ function driveStep(p, g, dt) {
     ax = -v / dt;
     if (abs(l) < 0.26) ay = -l / dt;
   }
-  p.ax = mix(p.ax, ax, dt * 9);
-  p.ay = mix(p.ay, ay, dt * 9);
+  if(s<.18 && abs(l)<.22 && !throttle && !inAir){
+    p.yawRate*=Math.exp(-dt*18);moment=0;
+  }
+  p.ax = mix(p.ax, cl(ax,-24,22), dt * 9);
+  p.ay = mix(p.ay, cl(ay,-23,23), dt * 9);
   p.accel = ax;
   p.vx += dt * (f * ax + h * ay);
   p.vz += dt * (h * ax - f * ay);
   p.yawRate = cl(p.yawRate + (moment / q.inertia) * dt, -2.7, 2.7);
   p.yaw += p.yawRate * dt;
   p.v = p.vx * sin(p.yaw) + p.vz * cos(p.yaw);
-  p.wheelArc += dt * (p.v / q.radius + spin * 22);
+  p.wheelArc=(p.phase0+p.phase1+p.phase2+p.phase3)*.25;
   p.slip = s > 6 && (abs(l) > max(1.6, s * 0.092) || !!(hand && turn));
   p.pitch = mix(p.pitch, pitchTarget, dt * 9);
   p.rollRate += ((rollTarget - p.roll) * 59 - p.rollRate * 9) * dt;
   p.roll += p.rollRate * dt;
   let prev = p.lastFloor ?? floor,
-    roadSpeed = cl((floor - prev) / dt, -16, 16);
+    roadSpeed = cl((floor - prev) / dt, -13, 13);
   p.lastFloor = floor;
-  if (!inAir && roadSpeed >= p.vy - 0.24 && p.y < floor + 0.04) {
+  if (!inAir && p.y <= floor+.042 && (roadSpeed >= p.vy-.38 || (s<8 && abs(p.vy)<2))) {
     p.vy = mix(p.vy, roadSpeed, 0.42);
     p.y = floor;
   } else {
@@ -573,26 +575,28 @@ function contactImpulse(p, nx, nz, x, z, kind, other) {
   )
     finish("Clean run lost");
 }
+const contactLengths=[1.32,3.31,3.36,.72,.69],contactRadii=[2.014,2.24,2.24,1.67,1.32];
+const trafficSpan=[2.4,4.4,4.4,1.4,1.1];
 function advanceBody(p, dt) {
   p.hitLock = max(0, (p.hitLock || 0) - dt);
   let f = sin(p.yaw),
     h = cos(p.yaw);
-  let n = max(1, Math.ceil((hypot(p.vx, p.vz) * dt) / 0.54));
+  let n = cl(Math.ceil(hypot(p.vx,p.vz)*dt/.43),1,6), extent=2.4*vehicleScale(save.car)-1.005;
   for (let j = 0; j < n && !game.over; j++) {
     p.x += (dt * p.vx) / n;
     p.z += (dt * p.vz) / n;
-    for (let o of solids[key(p.x, p.z)] || []) {
-      if (o.kind === "Guardrail" && p.air > 1.23) continue;
-      let extent = 2.4*vehicleScale(save.car)-1.005;
-      for (let offset of [extent, 0, -extent]) {
+    for (let o of solids[key(p.x,p.z)]||noList) {
+      if((o.kind==="Guardrail"&&p.air>1.23)||abs(p.x-o.x)>o.w+extent+1.03||abs(p.z-o.z)>o.d+extent+1.03)continue;
+      for(let section=1;section>=-1;section--){
+        const offset=section*extent;
         let x = p.x + f * offset,
           z = p.z + h * offset,
           dx = x - o.x,
           dz = z - o.z,
           X = dx - cl(dx, -o.w, o.w),
           Z = dz - cl(dz, -o.d, o.d),
-          d = hypot(X, Z);
-        if (d >= 1.022) continue;
+          d = X*X+Z*Z;
+        if(d>=1.022*1.022)continue;d=sqrt(d);
         if (d < 1e-5) {
           let u = o.w - abs(dx),
             v = o.d - abs(dz);
@@ -603,41 +607,29 @@ function advanceBody(p, dt) {
           X /= d;
           Z /= d;
         }
-        p.x += X * (1.024 - d);
-        p.z += Z * (1.024 - d);
+        p.x += X * min(.72,1.024-d);
+        p.z += Z * min(.72,1.024-d);
         contactImpulse(p, X, Z, x - X, z - Z, o.kind, null);
         if (game.over) return;
       }
     }
-    for (let other of [...traffic, ...game.rivals]) {
-      if (
-        other.done ||
-        dist(p, other) > (other.kind ? 10 : 6) ||
-        abs(p.y - other.y) > 2.4
-      )
-        continue;
-      let best = 10,
-        hit = null;
-      for (let shift of [-1.36*vehicleScale(save.car), 0, 1.36*vehicleScale(save.car)]) {
-        let x = p.x + shift * f,
-          z = p.z + shift * h,
-          sx = sin(other.ang),
-          sz = cos(other.ang),
-          len = [1.32,3.31,3.36,.72,.69][other.kind||0];
-        let u = cl((x - other.x) * sx + (z - other.z) * sz, -len, len),
-          X = x - other.x - sx * u,
-          Z = z - other.z - sz * u,
-          d = hypot(X, Z);
-        if (d < best && d > 0.0001) {
-          best = d;
-          hit = [X / d, Z / d, x, z];
-        }
+    for(let other of trafficGrid.contacts){
+      if(other.done||other.sleeping||dist2(p,other)>(other.kind?100:36)||abs(p.y-other.y)>2.4)continue;
+      const sx=sin(other.ang),sz=cos(other.ang),len=contactLengths[other.kind||0],rr=contactRadii[other.kind||0];
+      let best=rr*rr,nx=0,nz=0,x=0,z=0;
+      for(let section=-1;section<=1;section++){
+        const shift=section*extent,X=p.x+shift*f,Z=p.z+shift*h;
+        const u=cl((X-other.x)*sx+(Z-other.z)*sz,-len,len);
+        let dx=X-other.x-u*sx,dz=Z-other.z-u*sz,d=dx*dx+dz*dz;
+        if(d>=best)continue;
+        x=X;z=Z;best=d;
+        if(d<1e-9){const sign=Math.sign((p.x-other.x)*sz-(p.z-other.z)*sx)||1;nx=sz*sign;nz=-sx*sign}
+        else{let inv=1/sqrt(d);nx=dx*inv;nz=dz*inv}
       }
-      let rr = [2.014,2.24,2.24,1.67,1.32][other.kind||0];
-      if (hit && best < rr) {
-        let [nx, nz, x, z] = hit;
-        p.x += nx * (rr - best + 0.002);
-        p.z += nz * (rr - best + 0.002);
+      if(best<rr*rr){
+        best=sqrt(best);
+        p.x += nx * min(.62,rr-best+.002);
+        p.z += nz * min(.62,rr-best+.002);
         contactImpulse(p, nx, nz, x - nx, z - nz, "Vehicle", other);
         if (game.over) return;
       }
@@ -659,13 +651,13 @@ function resetMechanical(p) {
 // Race gates are backed by ordered sector checks, so a GPS shortcut or a reset
 // cannot validate an entire timed leg. Free navigation remains unrestricted.
 function stageGate(g, p, leg) {
-  if (!g.mode) return dist(p, points[leg.to]) < 18;
+  if (!g.mode) return dist2(p,points[leg.to])<324;
   if (g.sectorLeg !== g.ix) {
     g.sectorLeg = g.ix;
     g.sector = min(73, leg.e.length * 0.55);
     g.routeWarning = false;
   }
-  let r = near(p.x, p.z),
+  let r = near(p.x,p.z,gateRoad),
     s = leg.dir === 1 ? r.s : leg.e.length - r.s;
   if (
     r.e === leg.e &&
@@ -677,14 +669,14 @@ function stageGate(g, p, leg) {
     g.routeWarning = false;
   }
   if (g.sector < leg.e.length - 20) {
-    if ((s > g.sector + 45 && r.e === leg.e) || dist(p, points[leg.to]) < 18) {
+    if ((s > g.sector + 45 && r.e === leg.e) || dist2(p,points[leg.to])<324) {
       if (!g.routeWarning) tell("Missed sector · R returns to the route");
       g.routeWarning = true;
     }
     return false;
   }
   let dest = points[leg.to],
-    end = pathPosition(leg, leg.e.length - 6),
+    end = (leg.approach??=pathPosition(leg,leg.e.length-6)),
     approach = (p.x - dest.x) * sin(end.yaw) + (p.z - dest.z) * cos(end.yaw);
   return (
     dist(p, dest) < min(16, leg.e.w + 7) &&
@@ -693,6 +685,7 @@ function stageGate(g, p, leg) {
   );
 }
 function returnToCourse() {
+  trafficGrid.clear();
   let g = game,
     p = player,
     leg = g.path[g.ix];
@@ -724,20 +717,25 @@ function returnToCourse() {
   chassis(p);
   resetPose();
 }
+function opponentSegment(r,s){
+  let index=cl(Math.floor((r.dir>0?s:r.e.length-s)/r.e.step),0,r.e.seg.length-1);
+  let seg=r.e.seg[index];
+  return r.dir>0?(seg.facing??={yaw:seg.ang}):(seg.reverseFacing??={yaw:seg.ang+PI});
+}
 function updateOpponents(dt, roadPace, allCars) {
   let g = game;
-  for (let [j, a] of g.rivals.entries()) {
+  for (let j=0;j<g.rivals.length;j++){const a=g.rivals[j];
     let r = g.path[a.ix];
     if (!r || a.done) continue;
     let gap = r.e.length - a.s,
-      point = pathPosition(r, a.s),
+      point=opponentSegment(r,a.s),
       goal = a.cap * roadPace;
     a.stop -= dt;
     let line = 0,
       brake = [8.5, 9.7, 10.2][j] * roadPace;
     for (let range of [16, 44, 82, 130]) {
-      let q = pathPosition(r, min(r.e.length, a.s + range)),
-        b = pathPosition(r, min(r.e.length, a.s + range + 15)),
+      let q = opponentSegment(r, min(r.e.length, a.s + range)),
+        b = opponentSegment(r, min(r.e.length, a.s + range + 15)),
         curve = abs(atan2(sin(b.yaw - q.yaw), cos(b.yaw - q.yaw))) / 15;
       let corner = sqrt(((8.8 + j * 0.54) * roadPace) / max(0.0001, curve));
       goal = min(goal, sqrt(corner * corner + 2 * brake * max(0, range - 10)));
@@ -745,8 +743,8 @@ function updateOpponents(dt, roadPace, allCars) {
     }
     let next = g.path[a.ix + 1];
     if (next) {
-      let after = pathPosition(next, 12),
-        end = pathPosition(r, r.e.length - 12),
+      let after = opponentSegment(next, 12),
+        end = opponentSegment(r, r.e.length - 12),
         angle = abs(atan2(sin(after.yaw - end.yaw), cos(after.yaw - end.yaw)));
       goal = min(
         goal,
@@ -760,7 +758,7 @@ function updateOpponents(dt, roadPace, allCars) {
     );
     let forward = sin(point.yaw),
       south = cos(point.yaw);
-    for (let o of allCars) {
+    for (let o of trafficGrid.around(a)) {
       if (o === a || o.done) continue;
       let x = o.x - a.x,
         z = o.z - a.z,
@@ -816,6 +814,7 @@ function updateOpponents(dt, roadPace, allCars) {
         continue;
       }
     }
+    if(a.dir!==r.dir)a.ang+=PI;
     a.dir = r.dir;
     a.push = (a.push || 0) * Math.exp(-2.5 * dt);
     a.lane += cl(wanted + a.push - a.lane, -dt * 3.28, dt * 3.28);
@@ -826,7 +825,7 @@ function updateOpponents(dt, roadPace, allCars) {
     a.x += dx * alpha;
     a.z += dz * alpha;
     a.y = ground(a.x, a.z)+arcBank(r.e,r.dir>0?a.s:r.e.length-a.s)*r.dir*a.lane;
-    a.ang = q.ang;
+    a.ang+=cl(wrappedAngle(q.ang-a.ang),-dt*3.45,dt*3.45);
   }
   if (g.mode === 18 && g.t >= g.knockAt) {
     let active = g.rivals.filter((o) => !o.out),
@@ -851,27 +850,82 @@ function red(node, e) {
     (Math.floor(clock / 9) + node) % 2 === (abs(s.dx) > abs(s.dz) ? 1 : 0)
   );
 }
+const trafficGrid={
+  pool:[], cells:new Map(), actors:[],contacts:[], near:[],sample:{}, turn:0,
+  rebuild(p,g){
+    this.cells.clear();this.actors.length=this.contacts.length=0;
+    let next=0;
+    for(let list of [traffic,g.rivals]){
+      for(let a of list){
+        if(a.done)continue;
+        let d2=dist2(a,p);
+        if(list===traffic){
+          const cutoff=1100+(7-budget.load)*72;
+          // Keep nearby actors and every race opponent active. Park only outside sight.
+          a.sleeping=d2>cutoff*cutoff && (a.uid%10)<max(0,budget.load-2);
+          if(a.sleeping)continue;
+        }
+        this.actors.push(a);
+        if(d2<27*27)this.contacts.push(a);
+      }
+    }
+    this.actors.push(p);
+    for(let a of this.actors){
+      const k=Math.floor(a.x/48)*10000+Math.floor(a.z/48);
+      let bin=this.cells.get(k);
+      if(!bin){bin=(this.pool[next]??=[]);next++;bin.length=0;this.cells.set(k,bin)}
+      bin.push(a);
+    }
+    for(let i=next;i<this.pool.length;i++)this.pool[i].length=0;
+    budget.traffic=this.actors.length-1;
+  },
+  around(a){
+    let result=this.near;result.length=0;
+    const k=Math.floor(a.x/48)*10000+Math.floor(a.z/48);
+    for(let x=k-10000;x<=k+10000;x+=10000)for(let z=x-1;z<=x+1;z++){
+      let cell=this.cells.get(z);
+      if(cell)for(let j=0;j<cell.length;j++)result.push(cell[j]);
+    }
+    return result;
+  },
+  clear(){
+    this.turn=0;this.actors.length=this.contacts.length=this.near.length=0;
+    this.cells.clear();for(const b of this.pool)b.length=0;
+  }
+};
+function maintainTraffic(){
+  if(!trafficInitial)return;
+  const count=Math.floor(trafficInitial.length*options.density*(mobileGPU?.79:1)*(time===3&&id!==0?.75:1));
+  if(!game){traffic=trafficInitial.slice(0,count).map(a=>({...a}));return}
+  if(count===0)traffic=[];
+  else{
+    if(traffic.length>count)traffic=traffic.slice().sort((a,b)=>dist2(player,a)-dist2(player,b)).slice(0,count);
+    for(let candidate of trafficInitial){
+      if(traffic.length>=count)break;
+      if(dist2(candidate,player)>490**2&&!traffic.some(a=>a.uid===candidate.uid||dist2(a,candidate)<130))traffic.push({...candidate});
+    }
+  }
+  trafficGrid.clear();
+}
 function carsStep(dt) {
   let p = player;
-  let allCars = [p, ...traffic, ...game.rivals.filter((a) => !a.done)];
+  const grid=trafficGrid,frame=grid.turn++;
+  if(frame%4===0)grid.rebuild(p,game);
+  const allCars=grid.actors;
   let roadPace =
     1 -
     0.26 * skyState.water -
     0.17 * skyState.haze -
     0.25 * skyState.dust -
     0.39 * skyState.ice;
-  let bins = null,
-    cache;
-  if (allCars.length > 40) {
-    bins = new Map();
-    cache = new Map();
-    for (let b of allCars) {
-      let code = Math.floor(b.x / 50) * 10000 + Math.floor(b.z / 50);
-      if (!bins.has(code)) bins.set(code, []);
-      bins.get(code).push(b);
-    }
-  }
-  for (let a of traffic) {
+  for(let a of traffic){
+    if(a.sleeping)continue;
+    const d2=dist2(a,p),period=d2<105**2?1:d2<330**2?3:d2<750**2?8:18;
+    a.pending=(a.pending||0)+dt;
+    if(period>1 && (frame+a.uid)%period!==0 && a.pending<period*dt)continue;
+    const step=a.pending;
+    a.pending=0;
+    a.prevX=a.x;a.prevY=a.y;a.prevZ=a.z;a.cadence=period*dt;
     let e = a.e,
       n = a.dir > 0 ? e.b : e.a,
       left = a.dir > 0 ? e.length - a.s : a.s,
@@ -882,23 +936,7 @@ function carsStep(dt) {
             : 8
           : min(a.cap, (speedSign(e) || 130) / 3.6),
       blocked = false;
-    let cellX = Math.floor(a.x / 50),
-      cellZ = Math.floor(a.z / 50),
-      neighbors = allCars;
-    if (bins) {
-      let key = cellX * 10000 + cellZ;
-      if (cache.has(key)) neighbors = cache.get(key);
-      else {
-        neighbors = [];
-        for (let dx of [-10000, 0, 10000])
-          for (let dz of [-1, 0, 1]) {
-            let bucket = bins.get(key + dx + dz);
-            if (bucket) neighbors.push(...bucket);
-          }
-        cache.set(key, neighbors);
-      }
-    }
-
+    let neighbors=grid.around(a);
     let angle = a.ang + (a.dir < 0 ? PI : 0),
       sx = sin(angle),
       sz = cos(angle);
@@ -908,51 +946,55 @@ function carsStep(dt) {
         z = b.z - a.z,
         h = x * sx + z * sz;
       if (h > 0 && h < 25 && abs(x * sz - z * sx) < 2.45) {
-        let gap=([2.4,4.4,4.4,1.4,1.1][a.kind||0]+[2.4,4.4,4.4,1.4,1.1][b.kind||0]);
+        let gap=(trafficSpan[a.kind||0]+trafficSpan[b.kind||0]);
         let projected=(b===p?p.vx*sx+p.vz*sz:cos(b.ang-angle)*b.dir*b.v);
         goal=min(goal,max(0,min((h-gap-.7)*1.5,projected+(h-gap-2-a.v*.94)*.68)));
         if(b.stop>.3 && h<14)goal=0;
         blocked = true;
       }
     }
-    let safe = !neighbors.some(
+    let safe = blocked && a.lane>4.8 && !neighbors.some(
       (o) =>
         o !== a &&
         abs((o.x - a.x) * sx + (o.z - a.z) * sz) < 13 &&
         abs((o.x - a.x) * -sz + (o.z - a.z) * sx - laneHand()*(2 - a.lane)) < 2.4,
     );
     if (blocked && safe && (!a.kind||a.kind===4) && e.w >= 8 && left > 65 && a.lane>4.8) a.pass = 4.2;
-    a.pass = max(0, (a.pass || 0) - dt);
+    a.pass = max(0, (a.pass || 0) - step);
     let targetLane=e.w>=8 && !(a.pass && left>45)? min(5.72,e.w-1.53):min(e.w*.47,2);
     if(targetLane>4&&a.lane<4&&neighbors.some(o=>o!==a&&abs((o.x-a.x)*sx+(o.z-a.z)*sz)<10&&abs(-(o.x-a.x)*sz+(o.z-a.z)*sx-laneHand()*(targetLane-a.lane))<2.2))targetLane=2;
     a.indicator=abs(targetLane-a.lane)>.43?Math.sign(targetLane-a.lane)*laneHand():0;
-    a.lane=mix(a.lane,targetLane,dt*1.16);
-    a.skew=(a.skew||0)*Math.exp(-dt*2.5);
+    a.lane=approach(a.lane,targetLane,1.16,step);
+    a.skew=(a.skew||0)*Math.exp(-step*2.5);
     if(e.toll!=null && abs(a.s-e.toll)<73)goal=min(goal,9.5+abs(a.s-e.toll)*.15);
-    a.push = (a.push || 0) * Math.exp(-2 * dt);
+    a.push = (a.push || 0) * Math.exp(-2 * step);
     if(e.table && abs(e.table-a.s)<35)goal=min(goal,5+abs(e.table-a.s)*.45);
     goal *= roadPace;
     a.braking = goal < a.v - 1;
-    a.stop -= dt;
-    a.v = cl(a.v + cl((a.stop > 0 ? 0 : goal) - a.v, -9 * dt, 3 * dt), 0, 32);
-    a.s += a.v * dt * a.dir;
+    a.stop -= step;
+    a.v = cl(a.v + cl((a.stop > 0 ? 0 : goal) - a.v, -9 * step, 3 * step), 0, 32);
+    a.s += a.v * step * a.dir;
     if (a.s > e.length || a.s < 0) {
       let list = points[n].links.filter((b) => b !== e);
       a.e = list[Math.floor(rand() * list.length)] || e;
+      const previousDir=a.dir;
       a.dir = a.e.a === n ? 1 : -1;
-      a.s = a.dir > 0 ? 0 : a.e.length;
+      const remainder=abs(a.s-(a.s<0?0:e.length));
+      a.s = a.dir>0?remainder:a.e.length-remainder;
+      if(previousDir!==a.dir)a.ang+=PI;
     }
-    let q = sample(a.e,a.s,a.dir*(laneHand()*a.lane+a.push)),
+    let q=sample(a.e,a.s,a.dir*(laneHand()*a.lane+a.push),grid.sample,false),
       d = hypot(q.x - a.x, q.z - a.z);
-    let maxStep = (a.v + 3.6) * dt;
+    let maxStep = (a.v + 3.6) * step;
     if (d > maxStep) {
       let t = maxStep / d;
       q.x = mix(a.x, q.x, t);
       q.z = mix(a.z, q.z, t);
-      q.y = ground(q.x, q.z);
     }
     q.y=ground(q.x,q.z)+arcBank(a.e,a.s)*a.dir*(laneHand()*a.lane+a.push);
-    Object.assign(a, q);
+    a.x=q.x;a.y=q.y;a.z=q.z;
+    let delta=wrappedAngle(q.ang-a.ang);
+    a.ang+=cl(delta,-2.8*step,2.8*step);
   }
   updateOpponents(dt, roadPace, allCars);
 }
@@ -1013,20 +1055,22 @@ function tick(dt) {
   }
   if (p.fuel <= 0) return finish("Out of fuel");
   if (g.t > g.limit) return finish("Time expired");
-  for (let i = 0; i < points.length; i++)
-    if (dist(p, points[i]) < 26 && !save.seen[id].includes(i)) {
+  if(!(g.scanFrame=(g.scanFrame===undefined?0:(g.scanFrame+1)%4))){
+  for (let i=0;i<points.length;i++)
+    if (dist2(p,points[i])<676 && !save.seen[id].includes(i)) {
       save.seen[id].push(i);
       grant(g, 50, 70);
       tell("Discovered " + pois[i] + " · +50 CR");
       keep();
     }
   for (let i = 0; i < edges.length; i++)
-    if (!save.tokens[id].includes(i) && dist(p, edges[i].token) < 4) {
+    if (dist2(p,edges[i].token)<16 && !save.tokens[id].includes(i)) {
       save.tokens[id].push(i);
       grant(g, 75, 0);
       tell("Route token · +75 CR");
       keep();
     }
+  }
   if (g.mode === 19) {
     if (g.lesson === 0 && spd > 10) g.lesson = 1;
     if (g.lesson === 1 && spd < 0.6 && p.brake) g.lesson = 2;
@@ -1084,3 +1128,5 @@ function oldRecovery() {
 function recover() {
   returnToCourse();
 }
+
+;

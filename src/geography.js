@@ -32,8 +32,9 @@ function batchFixed(root, accept) {
 }
 function arcBank(e, s) {
   if (e.kind === "dirt" || id === 0 || id === 7) return 0;
-  let a = sample(e, s - 14).ang,
-    b = sample(e, s + 14).ang;
+  const seg=e.seg,step=e.step;
+  let a=seg[cl(Math.floor((s-14)/step),0,seg.length-1)].ang,
+      b=seg[cl(Math.floor((s+14)/step),0,seg.length-1)].ang;
   return (
     cl(s / 30) * cl((e.length - s) / 30) * cl(sin(b - a) * 0.28, -0.071, 0.071)
   );
@@ -77,20 +78,22 @@ function ground(x, z) {
   return y;
 }
 
-function near(x, z) {
-  let best = 1e12,
-    r = null;
-  for (let a of roads[key(x, z)] || []) {
-    let u = cl(((x - a.x) * a.dx + (z - a.z) * a.dz) / a.len2),
-      X = a.x + a.dx * u,
-      Z = a.z + a.dz * u,
-      d = (X - x) ** 2 + (Z - z) ** 2;
-    if (d < best) {
-      best = d;
-      r = { x: X, z: Z, d: sqrt(d), e: a.e, s: a.s + u * a.len, ang: a.ang };
-    }
+function near(x,z,out={}){
+  let best=1e12,hit=null,u=0;
+  const bucket=roads[key(x,z)]||noList;
+  for(let j=0;j<bucket.length;j++){
+    const a=bucket[j],dx=x-a.x,dz=z-a.z;
+    if(dx*dx+dz*dz>2*(best+a.len2))continue;
+    const t=cl((dx*a.dx+dz*a.dz)*a.invLength2);
+    const ox=dx-a.dx*t,oz=dz-a.dz*t,d=ox*ox+oz*oz;
+    if(d<best){best=d;hit=a;u=t}
   }
-  return r || { d: 1e6 };
+  out.d=sqrt(best);out.e=hit?.e;
+  if(hit){
+    out.x=hit.x+hit.dx*u;out.z=hit.z+hit.dz*u;
+    out.s=hit.s+u*hit.len;out.ang=hit.ang;
+  }else out.s=out.ang=0;
+  return out;
 }
 function river(x, z) {
   if(id===10) return coastOfIndia(x,z);
@@ -144,13 +147,13 @@ function land(x, z) {
   let fade = cl((water + 18) / 39);
   return water < 21 ? mix(sea() - 9, base, fade * fade * (3 - 2 * fade)) : base;
 }
-function sample(e, s, offset = 0) {
+function sample(e, s, offset=0,out={},elevation=true) {
   s = cl(s, 0, e.length);
   let a = e.seg[min(e.seg.length - 1, Math.floor(s / e.step))],
     u = cl((s - a.s) / a.len),
     x = a.x + a.dx * u - cos(a.ang) * offset,
     z = a.z + a.dz * u + sin(a.ang) * offset;
-  return { x, z, ang: a.ang, y: ground(x, z) };
+  out.x=x;out.z=z;out.ang=a.ang;if(elevation)out.y=ground(x,z);return out;
 }
 function link(a, b, via = [], w = map[8], kind = "road") {
   let start = points[a],
@@ -163,6 +166,7 @@ function link(a, b, via = [], w = map[8], kind = "road") {
     n = Math.ceil(curve.getLength() / 4.8),
     ps = curve.getSpacedPoints(n),
     e = { a, b, w, kind, seg: [], length: 0, ps };
+  e.ordinal=edges.length;
   edges.push(e);
   start.links.push(e);
   end.links.push(e);
@@ -178,7 +182,8 @@ function link(a, b, via = [], w = map[8], kind = "road") {
         dx,
         dz,
         len,
-        len2: len * len,
+        invLength2:1/max(1e-12,len*len),
+        len2: max(1e-12,len*len),
         s: e.length,
         ang: atan2(dx, dz),
         e,
@@ -195,6 +200,10 @@ function link(a, b, via = [], w = map[8], kind = "road") {
     );
   }
   e.step = e.length / n;
+  e.lowX=e.lowZ=Infinity;e.highX=e.highZ=-Infinity;
+  for(let q of ps){
+    e.lowX=min(e.lowX,q.x);e.lowZ=min(e.lowZ,q.z);e.highX=max(e.highX,q.x);e.highZ=max(e.highZ,q.z)
+  }
   return e;
 }
 function network() {
@@ -590,13 +599,20 @@ function network() {
 function routingCost(e,meters,preferFast){
   return preferFast ? meters/(max(18,speedSign(e)||135)/3.6)+3.5:meters
 }
+const computedRoutes=new WeakMap();
 function route(a, b,preferFast=false) {
+  const tag=a*512+b*2+Number(preferFast);
+  let saved=computedRoutes.get(points);
+  if(!saved){saved=new Map();computedRoutes.set(points,saved)}
+  if(saved.has(tag))return saved.get(tag).slice();
   let d = points.map(() => Infinity),
     prev = [],
     todo = new Set(points);
   d[a] = 0;
   while (todo.size) {
-    let p = [...todo].sort((x, y) => d[x.i] - d[y.i])[0];
+    let p=null;
+    for(let q of todo)if(!p||d[q.i]<d[p.i])p=q;
+    if(p.i===b||d[p.i]===Infinity)break;
     todo.delete(p);
     for (let e of p.links) {
       let j = e.a === p.i ? e.b : e.a;
@@ -609,9 +625,13 @@ function route(a, b,preferFast=false) {
   }
   let path = [];
   while (b !== a) {
+    if(!prev[b])return [];
     let [i, e] = prev[b];
     path.unshift({ e, dir: e.a === i ? 1 : -1, to: b });
     b = i;
   }
+  saved.set(tag,path.slice());
   return path;
 }
+
+;

@@ -1,4 +1,4 @@
-# Apex GT · Monsoon Edition asset manifest
+# Apex GT · Velocity Edition asset manifest
 
 | Asset and origin | Format and use | Rights and optimization |
 |---|---|---|
@@ -16,3 +16,7 @@
 | Localized road signage and traffic | Dynamic canvas textures, procedural geometry and vehicle code | Original regional scenery inspired by Maharashtra and the other selected locations. Text in local scripts relies on font coverage on the device. |
 
 The supplied screenshots served as visual references for the circuit scenery, forested climb, suspension bridge, island coast and workshop. They are not distributed as game imagery. All vehicle designs are fictional. No rights in third-party brands are asserted.
+
+## Velocity Edition additions
+
+The supplied Apex GT Monsoon Edition is the source for this release. Updated procedural geometry, articulated panels, instrument drawings, animation curves, shader changes and performance control code are original edits to that project. The existing fonts, audio files, Three.js distribution, regional portraits and their attribution notices are retained. This edition includes no new third-party recordings, manufacturer assets or third-party game content.

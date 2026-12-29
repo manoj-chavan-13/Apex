@@ -361,7 +361,7 @@ function facadeFinish(m,i){
       #include <roughnessmap_fragment>
       float paneX=fract(vUv.x*5.);
       float paneMask=step(.09,paneX)*step(paneX,.91)*step(.217,vUv.y)*step(vUv.y,.89);
-      float glare=pow(1.-abs(dot(normalize(vViewPosition),normalize(vNormal))),3.);
+      float glare=pow(clamp(1.-abs(dot(normalize(vViewPosition),normalize(vNormal))),0.,1.),3.);
       diffuseColor.rgb+=vec3(.084,.121,.15)*glare*paneMask;
       roughnessFactor=mix(roughnessFactor,.19,paneMask);
     `);
@@ -378,3 +378,5 @@ function calmTraffic({put,box,amber,tar}){
     }
   }
 }
+
+;

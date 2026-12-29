@@ -1,27 +1,31 @@
-# Apex GT · Monsoon Edition
+# Apex GT · Velocity Edition
 
-This edition expands the supplied Apex GT browser game. The original project and its earlier downloads are separate from this release.
+A performance and animation edition of the supplied Apex GT Monsoon HTML game. The previous edition remains separate. Indian Grand Tour, the international regions, vehicles, events, garage, inputs and career data model are carried forward.
 
-## Included files
+## Files
 
-- **index.html** is the single-file game, with the Three.js runtime, styles, fonts, game scripts, music and preview images embedded.
-- **source.html** is the editable entry point for the adjacent source and asset folders. It uses relative paths. Keep the folder structure intact for static hosting.
-- **src/** contains the application code. The local Three.js r128 runtime is the rendering dependency. No package installation is required.
-- **audio/** and **previews/** contain the inherited tracks and map portraits. **licenses/** contains the asset manifest and third-party notices.
+**index.html** contains the standalone game, fonts, Three.js, stills and soundtrack. **source.html** loads editable scripts and assets from the adjacent folders in dependency order. The source entry is intended for static hosting with the folder structure intact. Both versions use the same gameplay code. The local Three.js r128 WebGL runtime is included. No online game service or package manager is required.
 
-## Edition notes
+The game keeps the existing career keys and profile export format. Local storage is scoped by the browser. A newly downloaded file or a different domain may have separate progress. The profile import and export controls are included for transferring saves.
 
-Indian Grand Tour connects a coastal city, a sea crossing, the expressway, ghat roads and farming country in a compressed fictional region. India and Japan use left-hand traffic. The new route graph, district scenery, vehicles and navigation share the existing simulation. The India preview is a route relief. The other ten map portraits come from the previous release.
+## Runtime changes
 
-The driving model uses fixed steps, tire forces, different drivetrains, heat and mechanical wear. Impacts can affect individual sections of the vehicle and its handling. Controls include keyboard, compatible gamepads and a touch layout with simultaneous steering and pedals. The settings and control screens contain the bindings and device options.
+- Fixed 120 Hz player integration with a bounded accumulator and interpolation. Driving, background traffic, sound and instruments use separate update intervals.
+- Spatial vehicle lists, distance-based traffic updates, cached route calculations, shared road drawings, stable car assignments, collision substeps and individual tire rotation.
+- Cooperative map and texture generation, compressed affine instance records, district loading around the vehicle, background terrain refinement, adaptive effects, incremental reflection capture and staggered shadow updates.
+- Assisted frame pacing, resolution caps, Battery Saver, Performance, Balanced, High, Ultra, Cinematic, Automatic and individual graphics settings. Automatic mode uses rolling frame times and delays repeated quality changes. Manual display targets are subject to hardware and memory limits.
+- Smooth camera tracking, interactive garage panels, heated brake rotors, moving aero on equipped vehicles, dynamic needles, wiper sweeps, pooled effects, weather shaders and reduced-motion preferences.
 
-Career data stays in browser storage. The storage origin matters. A browser can assign different storage to different local files, private sessions or domains. Preserve any earlier save export when changing game locations. Profile export and import provide a way to move progress. There is no cloud account or online multiplayer service.
+## Manual diagnostics
 
-## Technical limits
+The **Performance overlay** switch is in **Settings**, under the rendering options. It defaults to off. During a drive, the overlay includes current and average frame rates, interval, main-thread time including rendering commands, physics time, GPU time where available, scene counts, output resolution and the preset. A dash for GPU time means there is no valid timer sample. JavaScript heap information depends on browser support and does not represent total system or video memory.
 
-- The terrain and road networks are artist-designed procedural interpretations. They do not reproduce real road coordinates, every actual intersection or real journey lengths. The simulation uses simplified road rules and computer drivers.
-- Vehicle bodies, structures and vegetation use generated geometry. There are no scanned cities, licensed manufacturer models, commercial game assets or external photogrammetry packs. Paint, surface wear, lighting and wet reflections use browser-rendered approximations.
-- Damage uses local deformation and component condition. The simulation does not model a full soft-body chassis, every vehicle part detaching or full three-dimensional rollover dynamics.
-- Rendering uses Three.js and WebGL. Some depth and reflection effects require WebGL 2. There is no separate WebGPU renderer. A 2160p target depends on display shape, GPU limits, scaling and available memory. Quality and frame rate have not been measured.
-- Browser and operating system support determine fullscreen, orientation lock, motion input, audio activation, controller vibration and file downloads. Motion input may require a secure origin and permission. A browser with WebGL enabled is required.
-- This release was authored and packaged without launching, testing, validating or benchmarking it. No compatibility, visual fidelity or performance result is claimed.
+The current reading covers a short sampling window. The average covers the current uninterrupted driving interval. Counts describe the active simulation, assigned vehicle models, visible terrain tiles, submitted drawing work and scene effects. Adaptive levels from A0 through A7 indicate increasing workload reduction.
+
+## Limits of this edition
+
+No gameplay, build validation, browser or device testing, screenshots, profiling or benchmarking was performed. No frame-rate or latency target is verified. This is a source delivery. Hardware, browser limits and long-session behavior can affect stability.
+
+World generation still runs on the main thread in cooperative slices. The road graph, collision data, coarse terrain and compact placement records remain available for the selected map. Fine terrain and nearby scenery are streamed. Geometry upload, shader compilation and map changes can still cause stalls. The game uses generated geometry, canvas materials, WebGL and the existing compressed media. It does not include a separate WebGPU backend, KTX2 transcodes, Draco assets or full occlusion queries.
+
+Distant vehicles use reduced simulation cadence. The vehicle and crash model approximates suspension, sliding, impacts and damage. Moving garage panels use sections of the existing body meshes. Exact panel fit and reflection alignment may vary by vehicle. Optional effects can be reduced on less capable devices. The active browser determines whether motion controls, fullscreen, haptics, audio and GPU timings are available.

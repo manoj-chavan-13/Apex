@@ -1,11 +1,12 @@
 const profiles = [
-  "Low",
-  "Medium",
+  "Performance",
+  "Balanced",
   "High",
   "Ultra",
   "Cinematic",
   "Automatic",
   "Custom",
+  "Battery Saver",
 ];
 function menuSlide(text, key, value, min, max, step = 1, group = "tweak") {
   return (
@@ -79,7 +80,7 @@ function controlDesk() {
         ),
       )
       .join("") +
-    '</div><p>Fixed outputs use the short edge of the display. Selecting one sets the scale to 100% and turns off adaptive resolution.</p><div class="optionRow">' +
+    '</div><p>Fixed outputs use the short edge of the display. Selecting one sets the scale to 100% and turns off adaptive graphics.</p><p>Automatic adapts effects first. Battery Saver caps the display at 30 FPS. Custom keeps the current values for individual adjustment.</p><div class="optionRow">' +
     btn("Frame limit　" + (v.limit || "Display"), "proCycle", "limit") +
     btn(
       "Street lighting　" + ["Subtle", "Normal", "Bright"][v.light],
@@ -97,7 +98,7 @@ function controlDesk() {
       ["bloom", "Bloom"],
       ["blur", "Motion blur"],
       ["dof", "Depth of field"],
-      ["stats", "Frame monitor"],
+      ["stats", "Performance overlay"],
     ]) +
     "<h2>Vehicle dynamics</h2>" +
     btn(
@@ -239,7 +240,7 @@ function proAction(a, n) {
   switch (a) {
     case "pixels":
       v.resolution = i;
-      save.scale = ratioTrim = 1;
+      resetBudget();save.scale=1;
       save.adapt = false;
       v.presetName = 6;
       size();
@@ -248,12 +249,14 @@ function proAction(a, n) {
       rasterMode(i);
       break;
     case "proCycle": {
-      let seq = n === "limit" ? [30, 60, 120, 0] : [0, 1, 2];
+      let seq = n === "limit" ? [30, 60, 90, 120, 144, 0] : [0, 1, 2];
       v[n] = seq[(seq.indexOf(v[n]) + 1) % seq.length];
+      if(n==="limit")resetPacing();
       break;
     }
     case "togglePro":
       v[n] = !v[n];
+      if(n==="stats"){clearCounters();resetPacing()}
       if (["blur", "bloom", "dof"].includes(n)) v.presetName = 6;
       break;
     case "steerMode":
@@ -369,6 +372,7 @@ ui.addEventListener("lostpointercapture", (e) => {
 });
 
 // Each score stem is decoded only on first playback. External user audio takes precedence.
+let retryMusicAfter=0;
 let recordPlayers = [],
   playingStem = -1;
 function musicUpdate() {
@@ -384,7 +388,7 @@ function musicUpdate() {
           ? 0
           : -1
       : -1;
-  if (k !== playingStem) {
+  if(k!==playingStem && (k<0||performance.now()>=retryMusicAfter)) {
     recordPlayers[playingStem]?.pause();
     playingStem = k;
     if (k >= 0) {
@@ -392,15 +396,14 @@ function musicUpdate() {
       el.loop = true;
       el.volume = 0;
       el.play().catch(() => {
-        if (playingStem === k) playingStem = -1;
+        if(playingStem===k){playingStem=-1;retryMusicAfter=performance.now()+5000}
       });
     }
   }
-  if (k >= 0) {
+  if (k>=0&&k===playingStem) {
     let el = recordPlayers[k];
-    el.volume = cl(
-      levels.master * options.master * levels.music * (k ? 0.42 : 0.57),
-    );
+    const amt=cl(levels.master*options.master*levels.music*(k?.42:.57));
+    if(abs(el.volume-amt)>.001)el.volume=cl(mix(el.volume,amt,.32));
   }
 }
 function playMotorNote(out, frequency, curve, duration, level, type) {
@@ -460,23 +463,24 @@ function rainGlass() {
     t = game.t;
   x.clearRect(0, 0, 960, 540);
   if (wet) {
-    let sweep = save.pro.autoWipe ? 0.5 - 0.5 * cos(t * 5.8) : 0;
-    x.lineWidth = 1.75;
-    for (let i = 0; i < 190 * skyState.water; i++) {
-      let px = (i * 177.612) % 960,
-        py = (i * 119.3 + max(0, t) * (17 + (i % 14))) % 440,
-        r = 0.96 + (i % 6) * 0.51;
-      if (sweep > 0.08 && py > 82 && abs(px - 470) < 441 && sin(i * 9) < 0.62)
-        continue;
-      x.beginPath();
-      x.arc(px, py, r, 0.23, PI * 1.32);
-      x.strokeStyle = "rgba(25,43,61,.3)";
-      x.stroke();
-      x.beginPath();
-      x.arc(px, py, r, PI * 1.39, PI * 2);
-      x.strokeStyle = "rgba(255,255,255,.48)";
-      x.stroke();
+    const sweep=save.pro.autoWipe?.5-.5*cos(t*(4.7+skyState.water*2.8)):0;
+    const count=Math.floor((mobileGPU?127:190)*skyState.water);
+    const dark=new Path2D(),bright=new Path2D();
+    const wiper=-PI+.13+sweep*1.67;
+    const dropTimes=el.dropTimes??=new Float32Array(200).fill(-100);
+    for(let i=0;i<count;i++){
+      let px=(i*177.612)%960,py=(i*119.3+max(0,t)*(17+i%14))%440;
+      const r=.96+i%6*.51;
+      if(save.pro.autoWipe)for(let base of [337,770]){
+        let dx=px-base,dy=py-478;
+        if(dx*dx+dy*dy<352*352&&abs(atan2(dy,dx)-wiper)<.165)dropTimes[i]=t;
+      }
+      if(t-dropTimes[i]<.5+.21*sin(i))continue;
+      dark.moveTo(px+r*cos(.23),py+r*sin(.23));dark.arc(px,py,r,.23,PI*1.32);
+      bright.moveTo(px+r*cos(PI*1.39),py+r*sin(PI*1.39));bright.arc(px,py,r,PI*1.39,2*PI);
     }
+    x.lineWidth=1.75;x.strokeStyle="rgba(25,43,61,.3)";x.stroke(dark);
+    x.strokeStyle="rgba(255,255,255,.48)";x.stroke(bright);
     if (save.pro.autoWipe)
       for (let j of [337, 770]) {
         let a = -PI + 0.13 + sweep * 1.67;
@@ -625,6 +629,7 @@ function act(a, n) {
         if (save.coins < cars[i][2]) return;
         save.coins -= cars[i][2];
         save.own.push(i);
+        systemNotice(cars[i][0]+" added to your garage");
       }
       save.car = i;
       badges(null);
@@ -650,15 +655,11 @@ function act(a, n) {
       quality = (quality + 1) % 4;
       Object.keys(gfx).forEach((k) => (gfx[k] = quality));
     case "graphics":
+      resetBudget();
       save.pro.presetName = 6;
       if (a === "graphics") gfx[n] = (gfx[n] + 1) % 4;
       size();
-      if (a === "quality" || ["tex", "shadow", "reflect"].includes(n)) {
-        view.dispose();
-        solids = {};
-        seed = sceneSeed;
-        view = scene();
-      }
+      if(a==="quality"||["tex","shadow","reflect"].includes(n))refreshWorld();
       break;
     case "weather":
       weather = (weather + 1) % weatherNames.length;
@@ -707,6 +708,7 @@ function act(a, n) {
         vz: 0,
       });
       p.pitch = p.roll = 0;
+      traffic=traffic.filter(a=>dist2(a,p)>28*28);trafficGrid.clear();
       resetPose();
       chassis(p);
       g.ix = 0;
@@ -717,16 +719,6 @@ function act(a, n) {
     case "route": {
       if (g.mode) return;
       guide = null;
-      let r = activeRoad(p),
-        startNode = points.reduce((a, b) => (dist(p, a) < dist(p, b) ? a : b));
-      if (r.e) {
-        let e = r.e,
-          da = route(e.a, i),
-          db = route(e.b, i),
-          sum = (l) => l.reduce((n, r) => n + r.e.length, 0);
-        startNode =
-          points[r.s + sum(da) < e.length - r.s + sum(db) ? e.a : e.b];
-      }
       g.path = [{ e: points[i].links[0], to: i }];
       g.ix = 0;
       page = "drive";
@@ -760,7 +752,7 @@ ui.onclick = (e) => {
   if (!audio || audio.state === "suspended") sound();
   musicUpdate();
   let b = e.target.closest("[data-a]");
-  if (b) {
+  if(b&&!switching){
     act(b.dataset.a, b.dataset.n);
     musicUpdate();
   }
@@ -775,12 +767,12 @@ function padInput() {
   let a = analogue,
     pad;
   try {
-    pad = Array.from(navigator.getGamepads?.() || []).find((x) => x?.connected);
+    const pads=navigator.getGamepads?.();if(pads)for(let j=0;j<pads.length;j++){if(pads[j]?.connected){pad=pads[j];break}}
   } catch {}
   a.axis = a.gas = a.brake = 0;
   a.hand = a.nos = false;
   if (!pad) {
-    padLast = [];if(padView)localLook=false;padView=false;
+    padLast.length=0;if(padView)localLook=!!held.KeyB||!!K.KeyB;padView=false;
     return;
   }
   let x = pad.axes[0] || 0,
@@ -796,8 +788,8 @@ function padInput() {
     wheel && pad.axes.length > 2
       ? cl((1 - pad.axes[2]) * 0.5)
       : pad.buttons[6]?.value || 0;
-  if(abs(a.axis)>.08||a.gas>.1||a.brake>.1||pad.buttons.some(b=>b.pressed))changeDevice("gamepad");
-  if(pressed(10)||padView)localLook=pressed(10);
+  if(!activeTouches.size&&(abs(a.axis)>.08||a.gas>.1||a.brake>.1||pad.buttons.some(b=>b.pressed)))changeDevice("gamepad");
+  if(pressed(10)||padView)localLook=pressed(10)||!!held.KeyB||!!K.KeyB;
   padView=pressed(10);
   if(pressed(14)&&!padLast[14])turnSignal(-1);
   if(pressed(15)&&!padLast[15])turnSignal(1);
@@ -818,7 +810,7 @@ function padInput() {
   if (pressed(2) && !padLast[2]) act("cam");
   if (pressed(3) && !padLast[3]) recover();
   if (pressed(9) && !padLast[9]) act("page", "pause");
-  padLast = pad.buttons.map((b) => b.pressed);
+  padLast.length=pad.buttons.length;for(let j=0;j<pad.buttons.length;j++)padLast[j]=pad.buttons[j].pressed;
 }
 async function activateTilt() {
   try {
@@ -865,7 +857,7 @@ function readTilt(e) {
   tiltReady = true;
 }
 function wheelInput(e, el) {
-  let r = el.getBoundingClientRect(),
+  let r = (stickBounds??=el.getBoundingClientRect()),
     a = atan2(
       e.clientX - r.left - r.width * 0.5,
       r.top + r.height * 0.5 - e.clientY,
@@ -915,6 +907,7 @@ function routedKey(k) {
   );
 }
 function keyDown(e) {
+  if(switching)return;
   if (e.target?.matches?.("input,select,textarea") && e.code !== "Escape")
     return;
   if (rebind || rewire) {
@@ -980,9 +973,9 @@ function keyDown(e) {
     act("page", "drive");
     return;
   }
-  if (page !== "drive") return;
+  if (switching||page !== "drive") return;
   if (/Arrow|Space/.test(code)) e.preventDefault();
-  changeDevice("keyboard");
+  if(!e.repeat)changeDevice("keyboard");
   let mapped = bound(e.code);
   K[mapped] = true;
   if (mapped === "KeyS" || code === "ArrowDown") switchCruise(false);
@@ -1044,10 +1037,14 @@ onkeyup = (e) => {
   if (routedKey(e.code) === "KeyB") localLook = false;
 };
 onblur = () => {
-  localLook = false;
-  clearTouches();
+  dropInput();
   if (page === "drive") act("page", "pause");
 };
+window.addEventListener("gamepaddisconnected",()=>{
+  analogue.hand=analogue.nos=false;analogue.axis=analogue.brake=analogue.gas=0;
+  if(padView)localLook=false;
+  padView=false;padLast.length=0;if(lookAround.id===null)lookAround.active=false;
+});
 window.addEventListener("orientationchange", () => {
   tiltZero = null;
   tiltValue = 0;
@@ -1086,14 +1083,22 @@ ui.onchange = (e) => {
   keep();
   drawUI();
 };
+let mapFrame=0;
+function requestAtlas(el){
+  if(mapFrame)return;
+  mapFrame=requestAnimationFrame(()=>{
+    mapFrame=0;if(el.isConnected)drawNavigator(el,page==="expanded"?1:2);
+  });
+}
 ui.addEventListener("pointerdown", (e) => {
   let el = e.target;
   if (el.id !== "atlas" && !el.classList.contains("dragcar")) return;
+  if(navMotion){cancelAnimationFrame(navMotion.frame);navMotion=null}
   el.setPointerCapture(e.pointerId);
-  dragState = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, el };
+  dragState = { pointer:e.pointerId, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, el };
 });
 ui.onpointermove = (e) => {
-  if (!dragState) return;
+  if (!dragState||dragState.pointer!==e.pointerId) return;
   let { x, y, el } = dragState,
     dx = e.clientX - x,
     dy = e.clientY - y;
@@ -1102,7 +1107,7 @@ ui.onpointermove = (e) => {
   if (el.id === "atlas") {
     panX += (dx * el.width) / el.clientWidth;
     panY += (dy * el.height) / el.clientHeight;
-    drawNavigator(el, page === "expanded" ? 1 : 2);
+    requestAtlas(el);
   } else {
     spin += dx * 0.012;
     liftCam = cl(liftCam + dy * 0.015, 0.35, 5);
@@ -1113,6 +1118,7 @@ ui.onpointermove = (e) => {
 for (let ev of ["pointerup", "pointercancel", "lostpointercapture"])
   ui.addEventListener(ev, (e) => {
     let d = dragState;
+    if(d && d.pointer!==e.pointerId)return;
     dragState = null;
     if (
       ev === "pointerup" &&
@@ -1124,8 +1130,7 @@ for (let ev of ["pointerup", "pointercancel", "lostpointercapture"])
 ui.onwheel = (e) => {
   if (e.target.id === "atlas") {
     e.preventDefault();
-    mapScale = cl(mapScale * Math.exp(-e.deltaY * 0.001), 0.7, 9);
-    drawNavigator(e.target, page === "expanded" ? 1 : 2);
+    easeAtlas(cl((navMotion?.scale??mapScale)*Math.exp(-e.deltaY*.001),.7,9),bearing,panX,panY);
   } else if (e.target.classList.contains("dragcar")) {
     inspect = "orbit";
     distanceCam = cl(distanceCam + e.deltaY * 0.006, 4.7, 10.5);
@@ -1133,7 +1138,7 @@ ui.onwheel = (e) => {
 };
 addEventListener("pagehide", () => {
   park();
-  keep();
+  flushSave();
 });
 
 initDevice();
@@ -1142,69 +1147,57 @@ let lastStill = 0,
   hudTime = 0,
   deadline = 0;
 const fixedStep = 1 / 120;
-function loop(now) {
-  if (!view || document.hidden || switching || gl.isContextLost()) {
-    last = now;
-    return;
-  }
-  let active = [
-    "drive",
-    "home",
-    "garage",
-    "showroom",
-    "end",
-    "photo",
-    "replay",
-  ].includes(page);
-  if (
-    !active &&
-    lastStill === page &&
-    realPixels === lastViewport &&
-    !pendingCapture
-  ) {
-    last = now;
-    return;
-  }
-  lastViewport = realPixels;
-  lastStill = page;
-  let limit = active ? save.pro.limit : 7;
-  if (limit && now < deadline - 0.9) return;
-  let period = limit ? 1000 / limit : 0;
-  deadline = now - max(0, min(period * 0.75, now - deadline)) + period;
-  let elapsed = (now - last) * 0.001,
-    dt = cl(elapsed, 0, 0.125);
-  last = now;
-  let startTime = performance.now();
+let lastPage="", prevPaint=-Infinity;
+const movingPages=new Set(["drive","home","garage","showroom","end","photo","replay"]);
+function loop(now){
+  if(!view||document.hidden||switching||gl.isContextLost()){last=now;return}
+  const driving=page==="drive",moving=movingPages.has(page);
+  const changed=page!==lastPage||lastStill!==page||lastViewport!==realPixels;
+  if(!moving&&!changed&&!pendingCapture){last=now;return}
+  if(changed){deadline=now;lastPage=page;lastViewport=realPixels;lastStill=page}
+  let cap=save.pro.limit;
+  if(!driving&&page!=="replay")cap=min(cap||60,mobileGPU?30:60);
+  if(cap&&!pendingCapture&&now+.6<deadline)return;
+  const period=cap?1000/cap:0;
+  deadline=now-deadline>period*1.25?now+period:deadline+period;
+  let elapsed=max(0,(now-last)*.001);
+  last=now;
+  if(elapsed>.8&&driving){elapsed=.1;accumulator=0} // slow frame: skip the lost time, keep playing
+  const dt=min(elapsed,.067),startTime=performance.now();
   R.info.reset();
-  if (page === "drive") {
-    updateTiming(elapsed);
+  let physicsMS=0;
+  if(driving){
+    if(changed){hudTime=0;budget.monitorFrames=0;budget.monitorTime=0}
     padInput();
-    accumulator += dt;
-    while (accumulator >= fixedStep && page === "drive") {
-      previousFrame = pose(player);
+    if(page!=="drive")return;
+    budgetStep(elapsed);
+    // Keep elapsed time through normal dropped frames. Never simulate a long interruption.
+    accumulator=min(accumulator+min(elapsed,.1),fixedStep*12);
+    const steps=min(8,Math.floor((accumulator+1e-10)/fixedStep));
+    const timerStart=save.pro.stats?performance.now():0;
+    for(let j=0;j<steps&&page==="drive";j++){
+      if(j===steps-1)previousFrame=pose(player,reusablePose);
+      accumulator=max(0,accumulator-fixedStep);
       tick(fixedStep);
-      if (page === "drive") recordPose();
-      accumulator -= fixedStep;
+      if(page==="drive")recordPose();
     }
-    if (page === "drive" && now - hudTime > 48) {
-      hud();
-      hudTime = now;
+    if(timerStart)physicsMS=performance.now()-timerStart;
+    if(page==="drive"){
+      if(now-hudTime>=1000/30-.5){hud();hudTime=now}
+      const changedGear=player.gear!==lastShift;
+      if(changedGear||now-budget.lastAudio>=19){driveAudio(player,now*.001,dt);budget.lastAudio=now}
     }
-  } else {
-    accumulator = 0;
-  }
-  let cpu = performance.now() - startTime;
-  let q = timeGPU();
-  try {
-    view.frame(now * 0.001, dt, viewPose(cl(accumulator / fixedStep), dt));
-  } finally {
-    if (q) gl.endQuery(timers.TIME_ELAPSED_EXT);
-  }
-  if (pendingCapture) exportFrame();
-  fpsStats(now, startTime, cpu);
-  musicUpdate();
+  }else accumulator=0;
+  const q=timeGPU();
+  try{
+    view.frame(now*.001,dt,viewPose(cl(accumulator/fixedStep),dt));
+  }finally{if(q)gl.endQuery(timers.TIME_ELAPSED_EXT)}
+  if(pendingCapture)exportFrame();
+  if(now-budget.lastMix>80||changed){musicUpdate();budget.lastMix=now}
+  if(!changed)meters(now,startTime,physicsMS,elapsed);
+  prevPaint=now;
 }
-R.setAnimationLoop((now) => {
+function nextFrame(now){
   try {
     loop(now);
   } catch (e) {
@@ -1214,5 +1207,8 @@ R.setAnimationLoop((now) => {
       showFailure(e);
     }
   }
-});
+}
+R.setAnimationLoop(nextFrame);
 travel(save.lastMap ?? 10);
+
+;

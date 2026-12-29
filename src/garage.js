@@ -58,6 +58,17 @@ save.stats ??= { km: 0, crashes: 0, losses: 0, peak: 0 };
 save.parking ??= {};
 save.conditions ??= {};
 save.binds ??= {};
+const displayPanels={doors:false,hood:false};
+function springAxis(state,axis,goal,omega,dt){
+  const key=axis+"V",v=state[key]||0,delta=(state[axis]??goal)-goal,
+    step=(v+omega*delta)*dt,k=Math.exp(-omega*dt);
+  state[axis]=goal+(delta+step)*k;
+  state[key]=(v-omega*step)*k;
+  return state[axis]
+}
+function shiftLoad(p){
+  return p.shift>0&&p.spec?.shift>0?sin(PI*cl(p.shift/p.spec.shift)):0;
+}
 let spin = 0.84,
   liftCam = 1.63,
   distanceCam = 7.15,
@@ -291,6 +302,8 @@ function uiStudio(head) {
           )
           .join("") +
         "</div>" +
+        '<div class="row inspectionKeys">'+btn(displayPanels.doors?"Close doors":"Open doors","articulate","doors",displayPanels.doors?"on":"")
+          +btn(displayPanels.hood?"Close hood":"Open hood","articulate","hood",displayPanels.hood?"on":"")+'</div>'+
         [
           ["finish", "Finish", finishes],
           ["rims", "Wheels", ["Alloy", "Graphite", "Bronze"]],
@@ -582,10 +595,7 @@ function handleExtra(a, n) {
                   : [0.5, 0.75, 1, 1.25, 1.5];
       options[n] = list[(list.indexOf(options[n]) + 1) % list.length];
       if (n === "camera") camera = options.camera;
-      if (n === "density")
-        traffic = trafficInitial
-          .slice(0, Math.floor(trafficInitial.length * options.density))
-          .map((x) => ({ ...x }));
+      if(n==="density")maintainTraffic();
       applyMix();
       saveSettings();
       break;
@@ -647,16 +657,13 @@ function handleExtra(a, n) {
       tab = n;
       stock = false;
       break;
+    case "compassReset":easeAtlas(1,0,0,0);return true;
     case "scale":
-      mapScale = cl(mapScale * v, 0.7, 9);
-      break;
+      easeAtlas(cl((navMotion?.scale??mapScale)*v,.7,9),bearing,panX,panY);return true;
     case "rotate":
-      bearing += PI / 4;
-      break;
+      easeAtlas(mapScale,(navMotion?.rotation??bearing)+PI/4,panX,panY);return true;
     case "center":
-      panX = panY = bearing = 0;
-      mapScale = 1;
-      break;
+      easeAtlas(1,0,0,0);return true;
     case "layer":
       mapLayer = 1 - mapLayer;
       break;
@@ -677,3 +684,5 @@ function handleExtra(a, n) {
   drawUI();
   return true;
 }
+
+;

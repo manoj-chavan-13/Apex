@@ -14,6 +14,7 @@ const regionAdvice = [
   "Rally · Rain tyres",
 ];
 function inspectRegion(i) {
+  if(i===10&&!trackStills[10])regionCover();
   const previous = [
     id,
     map,
@@ -99,6 +100,7 @@ function selectBox(name, label, items, pick, offset = 0) {
   );
 }
 function showAtlas(head) {
+  if(!trackStills[10])regionCover();
   if (!survey) inspectRegion(id);
   let s = survey,
     i = s.i,
@@ -757,7 +759,7 @@ function shortcuts(a, n) {
         },
         l = seqs[n];
       save[n] = l[(l.indexOf(save[n]) + 1) % l.length];
-      if (n === "scale") size();
+      if(n==="scale"){save.pro.presetName=6;size()}
       break;
     }
     case "fullscreen":
@@ -768,7 +770,7 @@ function shortcuts(a, n) {
       return true;
     case "adaptive":
       save.adapt = !save.adapt;
-      ratioTrim = 1;
+      resetBudget();
       size();
       break;
     case "touchChoice":
@@ -843,6 +845,9 @@ function shortcuts(a, n) {
 }
 
 function drawUI() {
+  if(page!=="drive"&&ui.dataset.screen==="drive"){dropInput();flushSave();clearCounters()}
+  const previousScreen=ui.dataset.screen;
+  ui.classList.toggle("arrive",previousScreen!==page);
   let scrolled =
     ui.dataset.screen === page
       ? ui.querySelector(".panel,aside")?.scrollTop
@@ -853,8 +858,9 @@ function drawUI() {
       if (panel) panel.scrollTop = scrolled;
     });
   if (page !== "worlds") ui.style.backgroundImage = "";
+  if(page!=="garage")displayPanels.doors=displayPanels.hood=false;
   if (page === "drive" && ui.dataset.screen !== "drive") {
-    last = performance.now();
+    resetPacing();
     accumulator = 0;
     deadline = 0;
     resetPose();
@@ -936,16 +942,15 @@ function drawUI() {
       "<h2>Graphics　 /　 " +
       profiles[save.pro.presetName] +
       '</h2><div class="optionRow">' +
-      profiles
-        .slice(0, 6)
-        .map((s, i) =>
-          btn(s, "preset", i, i === save.pro.presetName ? "on" : ""),
+      [5,7,0,1,2,3,4,6]
+        .map(i=>btn(profiles[i],"preset",i,i===save.pro.presetName?"on":""),
         )
         .join("") +
       "</div>";
   if (page === "settings")
     html +=
       '<div class="grid">' +
+      '' +
       Object.keys(gfx)
         .map((k, i) =>
           btn(
@@ -998,6 +1003,7 @@ function service() {
   );
 }
 function drivingScreen() {
+  dashState.navAt=dashState.lastAt=dashState.windAt=-1000;dashState.ready=false;dashState.lastLap=-1;
   guide = null;
   smoothSpeed = abs(player.v) * 3.6;
   ui.innerHTML =
@@ -1010,48 +1016,52 @@ function drivingScreen() {
 <div class="raceLine"><em id="eventTitle"></em><strong id="objective"></strong><div id="timer"></div><div class="progressline"><div id="eventFill"></div></div></div>
 ${cockpitTools()}
 <div id="toast"></div><div id="count"></div>
-<div class="speedPod"><canvas id="tach" width="560" height="374"></canvas><div id="speedLimit"></div><div class="readout"><span id="gearNum"></span><b id="speed"></b><small>KM/H</small></div><div id="rpmText"></div><div id="signals"></div><div id="nitroLine"><span id="nitroFill"></span></div></div>
-<div class="telemetry"><div id="surface"></div><div id="status"></div><div id="service"></div></div>
+<div class="speedPod"><canvas id="tach" width="560" height="374"></canvas><div id="speedLimit"></div><div class="readout"><span id="gearNum"></span><b id="speed"></b><small id="speedUnitLabel">KM/H</small></div><div id="rpmText"></div><div id="signals"></div><div id="nitroLine"><span id="nitroFill"></span></div></div>
+<div class="telemetry"><div id="surface"></div><div id="status"></div><div id="fuelRail"><i></i></div><div id="service"></div></div>
 <div id="controlSlot">${inputs()}</div>`;
   hud();
 }
-function tachometer(p) {
-  let x = $("tach").getContext("2d");
-  x.clearRect(0, 0, 560, 374);
-  x.save();
-  x.translate(280, 286);
-  let start = PI * 0.947,
-    span = PI * 1.106;
-  for (let i = 0; i < 80; i++) {
-    let angle = start + (i * span) / 80;
-    x.beginPath();
-    x.arc(0, 0, 225, angle, angle + (span * 0.83) / 80);
-    x.lineWidth = i % 10 ? 13 : 21;
-    x.strokeStyle =
-      i < p.rpm / ((p.spec?.rpm || 8000) / 80)
-        ? i >= 72
-          ? "#ff633d"
-          : p.boost
-            ? "#54e5f6"
-            : "#f9fcff"
-        : i >= 72
-          ? "#943d32"
-          : "#67727c";
-    x.stroke();
+const dashState={navAt:-1,windAt:-1,ready:false,rpm:0,lastAt:0,lastLap:-1};
+function textGauge(id,value,pulse=false){
+  const o=$(id);if(!o)return;
+  const text=String(value??"");
+  if(o.textContent===text)return;
+  o.textContent=text;
+  if(pulse&&text&&o.animate&&!deviceBudget.reduced.matches){
+    o.getAnimations().forEach(anim=>anim.cancel());
+    o.animate([{opacity:.27,translate:"0 5px",scale:"1.065"},{opacity:1,translate:"0 0",scale:"1"}],
+      {duration:id==="count"?330:206,easing:"cubic-bezier(.15,.76,.24,1)"});
   }
-  x.font = "bold 22px Arial";
-  x.textBaseline = "middle";
-  x.textAlign = "center";
-  for (let j = 0; j <= 8; j++) {
-    let a = start + (span * j) / 8;
-    x.fillStyle = j >= 7 ? "#ff865d" : "#e0e6e9";
-    x.fillText(
-      Math.round((j * (p.spec?.rpm || 8000)) / 800) / 10,
-      192 * cos(a),
-      192 * sin(a),
-    );
+}
+function tachometer(p){
+  const dial=$("tach"),x=dial.getContext("2d"),maxRPM=p.spec?.rpm||8000;
+  const start=PI*.947,span=PI*1.106,reading=cl(dashState.rpm/maxRPM);
+  if(!dial.base||dial.maxRPM!==maxRPM){
+    const cache=document.createElement("canvas");cache.width=560;cache.height=374;
+    const c=cache.getContext("2d");c.translate(280,286);
+    const ticks=[];
+    for(let i=0;i<80;i++){
+      let a=start+span*i/80;let line=new Path2D();line.arc(0,0,225,a,a+span*.83/80);
+      c.strokeStyle=i>=72?"#943d32":"#67727c";c.lineWidth=i%10?13:21;c.stroke(line);ticks.push(line);
+    }
+    c.font="bold 22px Arial";c.textBaseline="middle";c.textAlign="center";
+    for(let i=0;i<=8;i++){
+      const a=start+i*span/8;c.fillStyle=i>=7?"#ff865d":"#e0e6e9";
+      c.fillText(Math.round(i*maxRPM/800)/10,192*cos(a),192*sin(a));
+    }
+    dial.ticks=ticks;dial.base=cache;dial.maxRPM=maxRPM;
   }
-  x.restore();
+  const code=Math.round(reading*340)+(p.boost?500:0);
+  if(dial.prev===code)return;
+  dial.prev=code;x.clearRect(0,0,560,374);x.drawImage(dial.base,0,0);
+  x.save();x.translate(280,286);
+  for(let i=0;i<80*reading;i++){
+    x.lineWidth=i%10?13:21;
+    x.strokeStyle=i>=72?"#fb6441":p.boost?"#61e5ec":"#f6fbff";x.stroke(dial.ticks[i]);
+  }
+  x.rotate(start+span*reading);x.fillStyle="#ffae52";
+  x.beginPath();x.moveTo(169,0);x.lineTo(246,5);x.lineTo(246,-5);x.fill();x.restore();
+  $("gearNum").classList.toggle("shiftHint",reading>.89);
 }
 function headlights() {
   return (
@@ -1063,22 +1073,32 @@ function headlights() {
   );
 }
 function hud() {
+  let now=performance.now(),step=cl((now-dashState.lastAt)/1000,.001,.115);
+  const refresh=now-dashState.navAt>(mobileGPU?88:62)||!guide||guide.goal!==game.path[game.ix];
+  dashState.lastAt=now;
+  if(refresh)dashState.navAt=now;
+  dashState.rpm=dashState.ready?approach(dashState.rpm,player.rpm,28,step):player.rpm;
+  dashState.ready=true;
+  const lap=game.splits?.length||0;
+  if(lap>0&&lap!==dashState.lastLap&&dashState.lastLap>=0)tell("Lap "+lap+"  /  "+fmt(game.splits[lap-1]));
+  dashState.lastLap=lap;
   let p = player,
     g = game,
-    n = getGuide(),
+    n=refresh?getGuide():guide,
     s = service(),
     v = hypot(p.vx, p.vz) * 3.6;
-  smoothSpeed += cl(v - smoothSpeed, -18, 18) * 0.76;
+  smoothSpeed=approach(smoothSpeed,v,32,step);
   if (abs(v - smoothSpeed) < 1) smoothSpeed = v;
-  $("speed").textContent = shownSpeed(smoothSpeed);
-  ui.querySelector(".readout small").textContent=speedUnit();
-  $("gearNum").textContent = p.gear < 0 ? "R" : p.gear;
-  $("rpmText").textContent =
-    (options.manual ? "MT" : "AT") + "　" + Math.round(p.rpm) + " RPM";
+  textGauge("speed",shownSpeed(smoothSpeed));textGauge("speedUnitLabel",speedUnit());
+  textGauge("gearNum",p.gear<0?"R":p.gear,true);
+  textGauge("rpmText",(options.manual?"MT":"AT")+"　"+Math.round(p.rpm)+" RPM");
+  if(!save.pro.hideHud)tachometer(p);
+  if(now-dashState.windAt>31){rainGlass();dashState.windAt=now}
+  if(!refresh)return;
   $("speedLimit").hidden = !n.limit;
-  $("speedLimit").textContent=shownSpeed(n.limit);
+  textGauge("speedLimit",shownSpeed(n.limit));
   $("speedLimit").className = n.limit && v > n.limit + 2 ? "over" : "";
-  $("signals").innerHTML = [
+  textGauge("signals", [
     p.hand ? "P BRAKE" : "",
     p.absOn ? "ABS" : "",
     p.tcOn ? "TCS" : "",
@@ -1092,11 +1112,11 @@ function hud() {
     p.boost ? "BOOST" : "",
   ]
     .filter(Boolean)
-    .join("　");
-  $("nitroFill").style.width = (100 * p.n) / capacity(save.car) + "%";
-  $("eventTitle").textContent =
+    .join("　"));
+  $("nitroFill").style.transform="scaleX("+cl(p.n/capacity(save.car))+")";
+  textGauge("eventTitle",
     eventText(g.mode) +
-    (g.rivals.length ? "　P" + rank(g) + " / " + (g.rivals.length + 1) : "");
+    (g.rivals.length ? "　P" + rank(g) + " / " + (g.rivals.length + 1) : ""),true);
   let mission = signature[id],
     counter =
       g.mode === 18
@@ -1125,8 +1145,8 @@ function hud() {
                   : g.mode
                     ? "Gate " + g.ix + " / " + g.path.length
                     : "";
-  $("objective").textContent = counter || (!g.mode ? districtOf(p.x,p.z) : "");
-  $("timer").textContent =
+  textGauge("objective",counter||(!g.mode?districtOf(p.x,p.z):""),counter.startsWith("Gate")||counter.startsWith("Lap"));
+  textGauge("timer",
     (g.mode
       ? isFinite(g.limit)
         ? "Remaining " + fmt(g.limit - g.t)
@@ -1136,38 +1156,41 @@ function hud() {
       ? "　Gate " + g.ix + "/" + g.path.length
       : "") +
     (g.splits?.length ? "　Best " + fmt(min(...g.splits)) : "") +
-    (g.earned ? "　+" + g.earned + " CR" : "");
+    (g.earned ? "　+" + g.earned + " CR" : ""));
   $("eventFill").parentElement.hidden = !g.mode;
-  $("eventFill").style.width = cl(1 - n.meters / max(1, g.length)) * 100 + "%";
+  $("eventFill").style.transform="scaleX("+cl(1-n.meters/max(1,g.length))+")";
   $("maneuver").hidden = !n.goal;
-  $("arrow").textContent = n.arrow;
-  $("turn").textContent =
-    n.turn + (n.distance ? " · " + units(n.distance).replace(" ", " ") : "");
-  $("next").textContent = n.next || "";
-  $("roadName").textContent = n.road;
-  $("compass").textContent = compass(p.yaw);
-  $("eta").textContent = n.goal
+  textGauge("arrow",n.arrow,true);
+  textGauge("turn",n.turn+(n.distance?" · "+units(n.distance).replace(" "," "):""));
+  textGauge("next",n.next||"");textGauge("roadName",n.road);textGauge("compass",compass(p.yaw));
+  textGauge("eta", n.goal
     ? units(n.meters) +
       " · " +
       Math.floor(n.eta / 60) +
       "m " +
       Math.floor(n.eta % 60) +
       "s"
-    : map[0];
-  $("surface").textContent =
+    : map[0]);
+  textGauge("surface",
     (p.surface || "Asphalt") +
     "　 /　 " +
     (weather === 4 && id === 5
       ? "Blizzard"
       : weather === 4 && id === 3
         ? "Sandstorm"
-        : weatherNames[weather]);
-  $("status").innerHTML=statusHUD(p);
+        : weatherNames[weather]));
+  const state=$("status"),stamp=[Math.round(p.fuel),Math.round(p.damage),Math.round(p.temperature??78)].join("/");
+  if(stamp!==state.dataset.key){
+    state.innerHTML=statusHUD(p);state.dataset.key=stamp;
+    $("fuelRail").firstElementChild.style.transform="scaleX("+cl(p.fuel/100)+")";
+    if(dashState.previousHealth!=null&&p.damage>dashState.previousHealth&&state.animate&&!deviceBudget.reduced.matches)
+      state.animate([{backgroundColor:"#fb633880"},{backgroundColor:"transparent"}],330);
+    dashState.previousHealth=p.damage;
+  }
   $("status").title="Engine "+Math.round(p.engine)+"% · Tyres "+Math.round(p.tire)+"% · Suspension "+Math.round(p.suspension)+"%";
   for(let k of ui.querySelectorAll("[data-a=turn]"))k.classList.toggle("active",Number(k.dataset.n)===signalMode);
-  $("toast").textContent = performance.now() < until ? notice : "";
-  $("count").textContent =
-    g.t < 0 ? Math.ceil(-g.t) : g.mode && g.t < 0.65 ? "GO" : "";
+  textGauge("toast",now<until?notice:"",true);
+  textGauge("count",g.t<0?Math.ceil(-g.t):g.mode&&g.t<.65?"GO":"",true);
   $("dash").hidden = true;
   if (camera===2||camera===8) {
     $("wheel").style.transform = "rotate(" + p.steer * 75 + "deg)";
@@ -1191,7 +1214,7 @@ function hud() {
     $("service").innerHTML = label ? btn("E · " + label, "service") : "";
     $("service").dataset.last = label;
   }
-  drawNavigator($("mini"), 0);
-  tachometer(p);
-  rainGlass();
+  if(!save.pro.hideHud&&save.mapMode!==2)drawNavigator($("mini"),0);
 }
+
+;

@@ -120,10 +120,10 @@ function regionCover(){
   let c=document.createElement('canvas');c.width=1280;c.height=720;
   const x=c.getContext('2d');
   x.translate(692,331);x.scale(.256,.183);
-  for(let i=-2800;i<2400;i+=15)for(let j=-1900;j<2200;j+=21){
-    const coast=coastOfIndia(i,j),h=land(i,j),k=land(i+14,j+23)-h;
+  for(let i=-2800;i<2400;i+=21)for(let j=-1900;j<2200;j+=29){
+    const coast=coastOfIndia(i,j),h=maharashtraHeight(i,j),k=maharashtraHeight(i+17,j+23)-h;
     x.fillStyle=coast<0?'#125674':'hsl('+(144-h*.31)+',28%,'+cl(26+h*.14+k*.9,11,75)+'%)';
-    x.fillRect(i,j,16,23);
+    x.fillRect(i,j,22,30);
   }
   for(let e of edges){
     x.beginPath(); for(let p of e.ps)x.lineTo(p.x,p.z);
@@ -133,3 +133,5 @@ function regionCover(){
   trackStills[10]=c.toDataURL('image/jpeg',.9);
   [id,map,points,edges,roads,pois]=before;
 }
+
+;

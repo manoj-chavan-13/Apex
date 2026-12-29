@@ -185,3 +185,5 @@ function seasonUpdate(g, dt) {
     tell(map[0] + "  /  " + weatherNames[weather]);
   }
 }
+
+;

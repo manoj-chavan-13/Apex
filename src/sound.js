@@ -40,13 +40,13 @@ let localSong = null,
   soundRunning = false;
 function sound() {
   if (audio) {
-    audio.resume().catch(() => {});
+    if(audio.state==="suspended")audio.resume().catch(()=>{});
     return;
   }
   try {
     const c = (audio = new (
       window.AudioContext || window.webkitAudioContext
-    )());
+    )({latencyHint:"interactive"}));
     function gain(out, value = 0) {
       let n = c.createGain();
       n.gain.value = value;
@@ -216,8 +216,11 @@ function selectTrack(file) {
   connectSong();
   if ($("trackName")) $("trackName").textContent = file.name;
 }
+let oneShots=0;
 function burst(category, hz, dur, amount, q = 0.9, kind = "bandpass") {
+  if(!A?.bus?.[category])return;
   if (!A || muted) return;
+  if(oneShots>=14||audio.state!=="running")return;oneShots++;
   let t = audio.currentTime,
     n = audio.createBufferSource(),
     v = audio.createGain(),
@@ -232,6 +235,7 @@ function burst(category, hz, dur, amount, q = 0.9, kind = "bandpass") {
   n.start(t, Math.random() * 2);
   n.stop(t + dur + 0.01);
   n.onended = () => {
+    oneShots--;
     n.disconnect();
     v.disconnect();
     f.disconnect();
@@ -271,9 +275,10 @@ const engineSets = [
   [4, 1.26, 0.83, 0.3],
   [3,1.29,0.83,0.38],
 ];
+const smallAudioList=[];let nextSpatialRefresh=-1;
 function driveAudio(p, t, dt) {
   if (!A) return;
-  let on = page === "drive" && game && !game.over;
+  let on = !muted && page === "drive" && game && !game.over;
   if (!!on !== soundRunning) audioGate(!!on);
   if (!on) return;
   let at = audio.currentTime,
@@ -379,12 +384,14 @@ function driveAudio(p, t, dt) {
           ? 0.067
           : 0.026) * (inTunnel ? 0.19 : 1),
   );
-  let close = [...traffic, ...game.rivals];
-  if (game.police) close.push(game.police);
-  close = close
-    .filter((o) => !o.done && dist(o, p) < 110)
-    .sort((a, b) => dist(a, p) - dist(b, p))
-    .slice(0, 5);
+  let close=smallAudioList;
+  if(t>nextSpatialRefresh||!close.length){
+    nextSpatialRefresh=t+.10;close.length=0;
+    for(let a of trafficGrid.actors)if(a!==player&&!a.done&&!a.sleeping&&dist2(p,a)<12100)close.push(a);
+    if(game.police)close.push(game.police);
+    close.sort((a,b)=>dist2(p,a)-dist2(p,b));
+    if(close.length>5)close.length=5;
+  }
   for (let ch of A.others) {
     if (!close.includes(ch.a)) ch.a = null;
   }
@@ -485,3 +492,5 @@ function mechanicalAmbience(p,t,road,inTunnel){
     }
   }
 }
+
+;

@@ -241,7 +241,7 @@ function fallbackFull() {
 }
 function fitScreen() {
   if (!view) return;
-  size();
+  deferResize();
   for (let el of ui.querySelectorAll("button[data-a=fullscreen]")) {
     let s = document.body.classList.contains("immersive")
       ? "Exit immersive view"
@@ -273,7 +273,7 @@ function touchOptions() {
       "toggle",
       "wide",
     ) +
-    btn("Adaptive resolution　" + (save.adapt ? "On" : "Off"), "adaptive") +
+    btn("Adaptive graphics　" + (save.adapt ? "On" : "Off"), "adaptive") +
     "</div><p>Hold the tall pedal for throttle. The speed dial holds throttle until you brake. Hold the mirror for rear view. The sliders icon opens indicators, horn, lights and recovery.</p>"
   );
 }
@@ -287,14 +287,27 @@ function switchCruise(value) {
     b.title=value?"Disengage cruise":"Cruise throttle";
   }
 }
+let stickBounds=null;
+function dropInput(){
+  for(let k in K)delete K[k];
+  analogue.axis=analogue.gas=analogue.brake=0;
+  analogue.nos=analogue.hand=false;
+  localLook=padView=lookAround.active=false;lookAround.id=null;
+  tiltZero=null;tiltValue=0;dragState=null;
+  clearTouches();
+}
 function clearTouches() {
+  stickBounds=null;
+  for(let [id,node] of activeTouches){
+    if(node.hasPointerCapture?.(id))try{node.releasePointerCapture(id)}catch{}
+  }
   activeTouches.clear();
   for (let k in held) delete held[k];
   sharedStick.id = null;
   sharedStick.x = 0;
   switchCruise(false);
   let el = $("stickSlot");
-  if (el) el.style.setProperty("--slide", "0px");
+  if(el){el.style.setProperty("--slide","0px");el.style.setProperty("--twist","0rad")}
   ui.querySelectorAll(".pressed").forEach((el) =>
     el.classList.remove("pressed"),
   );
@@ -303,7 +316,7 @@ function stickMove(e) {
   let el = $("stickSlot");
   if (!el || sharedStick.id !== e.pointerId) return;
   if (save.pro.steering === 2) return wheelInput(e, el);
-  let r = el.getBoundingClientRect(),
+  let r = (stickBounds??=el.getBoundingClientRect()),
     v = cl((e.clientX - r.left - r.width / 2) / (r.width * 0.345), -1, 1);
   sharedStick.x = Math.sign(v) * Math.pow(cl((abs(v) - 0.045) / 0.955), 1.23);
   el.style.setProperty("--slide", v * r.width * 0.318 + "px");
@@ -328,6 +341,7 @@ function fingerDown(e) {
   activeTouches.set(e.pointerId, b);
   b.classList.add("pressed");
   if (b.id === "stickSlot") {
+    stickBounds=b.getBoundingClientRect();
     sharedStick.id = e.pointerId;
     stickMove(e);
   } else {
@@ -341,6 +355,7 @@ function fingerUp(e) {
   if (!b) return;
   activeTouches.delete(e.pointerId);
   if (e.pointerId === sharedStick.id) {
+    stickBounds=null;
     sharedStick.id = null;
     sharedStick.x = 0;
     b.style.setProperty("--twist", "0rad");
@@ -370,14 +385,16 @@ function initDevice() {
     if (page === "drive" || e.target.closest(".dragcar")) e.preventDefault();
   });
   document.addEventListener("visibilitychange", () => {
-    clearTouches();
-    localLook = false;
-    musicUpdate();
-    if (document.hidden) {
-      Object.keys(K).forEach((k) => (K[k] = false));
-      localLook = false;
+    dropInput();resetPacing();
+    if(document.hidden){
+      if(page==="drive")act("page","pause");
+      flushSave();musicUpdate();
+      if(audio?.state==="running")audio.suspend().catch(()=>{});
+      R.setAnimationLoop(null);
+    }else{
+      if(audio?.state==="suspended")audio.resume().catch(()=>{});
+      R.setAnimationLoop(nextFrame);
     }
-    if (document.hidden && page === "drive") act("page", "pause");
   });
   window.addEventListener("orientationchange", () => {
     clearTouches();
@@ -403,3 +420,5 @@ function initDevice() {
     }
   });
 }
+
+;

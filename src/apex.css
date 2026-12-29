@@ -4260,3 +4260,57 @@ body.immersive #ui {
   #ui #quickTray{z-index:18}
 }
 @media(prefers-reduced-motion:reduce){#ui *{animation-duration:.001s!important;transition-duration:.001s!important}}
+
+/* Velocity · interaction motion */
+@keyframes pitEntry{from{opacity:0;translate:-14px 0}to{opacity:1;translate:0 0}}
+@keyframes riseEntry{from{opacity:0;translate:0 12px}to{opacity:1;translate:0 0}}
+@keyframes gridMeter{from{transform:scaleX(.025)}to{transform:scaleX(1)}}
+@keyframes shiftLight{0%,100%{color:#ffe3b8}48%{color:#ff6638}}
+@keyframes awardCut{from{opacity:0;transform:translate3d(-16px,6px,0) skewX(-4deg)}to{opacity:1;transform:translate3d(0,0,0) skewX(0)}}
+#ui button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+#ui[data-screen=drive],#ui[data-screen=drive] button,#ui :is(.dragcar,#atlas,.photoDrag,.mobileDrive){touch-action:none;overscroll-behavior:none}
+#ui[data-screen=drive] :is(.mobileDrive button,.ikey){transition:transform 68ms ease-out,background-color 65ms ease-out;color-scheme:dark}
+#ui[data-screen=drive] .ikey.pressed,#ui[data-screen=drive] .mobileDrive button.pressed{transition-duration:0s}
+#ui .inspectionKeys{display:flex;gap:5px;flex-wrap:wrap;margin-block:10px}
+#ui .inspectionKeys button{flex:1 1 auto;min-height:35px;color:#f8b958;border:1px solid #f8b9586b}
+#ui .inspectionKeys button.on{background:#ffbe58;color:#111820}
+#performance{position:absolute;top:var(--safeT,14px);bottom:auto;left:50%;width:max-content;max-width:48vw;transform:translateX(-50%);font:550 clamp(10px,.78vw,13px)/1.46 ui-monospace,Consolas,monospace;color:#e8f4f9;border-left:2px solid #ffbe58;white-space:pre-line;padding:.54em .9em;background:#081017e8;z-index:20;pointer-events:none;font-variant-numeric:tabular-nums;text-align:left;display:block}
+#performance:empty{display:none}
+#ui[data-screen=drive] #performance:not(:empty){display:block}
+#ui[data-screen=drive] #nitroFill,#ui[data-screen=drive] #eventFill{width:100%;transform-origin:0 50%;transition:transform .12s linear}
+#fuelRail{background:#d9e3ef39;height:2px;width:100%;overflow:hidden;margin-top:4px}
+#fuelRail i{display:block;background:#a3e1d7;width:100%;height:100%;transform-origin:left;transition:transform .4s}
+#ui.cleanView #fuelRail{display:none}
+#ui .readout,#ui #timer,#ui .rowsOfStats{font-variant-numeric:tabular-nums}
+#ui #quickTray .ikey,#ui .mobileDrive button{backdrop-filter:none!important}
+#ui button:focus-visible{outline:2px solid #ffe3a7;outline-offset:2px}
+#loading .rail span{transition:width .19s ease-out}
+@media(hover:hover){
+ #ui:not([data-screen=drive]) button{transition:translate .16s ease-out,color .13s,background-color .16s,border-color .15s}
+ #ui :is(.menuStack,.launchLinks) button:hover{translate:5px 0}
+ #ui .carousel button:hover{translate:0 -3px}
+ #ui:not([data-screen=drive]) button:active{translate:0 1px;transition-duration:28ms}
+}
+@media(prefers-reduced-motion:no-preference){
+ #ui.arrive :is(.launchGrid,.menuStack,.panel,aside,.vista,.finishCopy){animation:pitEntry .31s cubic-bezier(.18,.78,.28,1) both}
+ #ui.arrive :is(.modelPlate,.pitStrip,.worldRail,.pauseRight,.navigator){animation:riseEntry .31s .075s cubic-bezier(.17,.74,.23,1) both}
+ #ui.arrive .launchLinks button,#ui.arrive[data-screen=events] .grid button{animation:riseEntry .28s .09s both}
+ #ui.arrive .launchLinks button:nth-child(2),#ui.arrive[data-screen=events] .grid button:nth-child(3n+2){animation-delay:.13s}
+ #ui.arrive .launchLinks button:nth-child(3),#ui.arrive[data-screen=events] .grid button:nth-child(3n){animation-delay:.165s}
+ #ui.arrive .launchLinks button:nth-child(4){animation-delay:.195s}
+ #ui .specRail span{transform-origin:0 50%;animation:gridMeter .42s cubic-bezier(.23,.75,.32,1) both}
+ #ui .finishCopy h1,#ui .earnings,#fullNote{animation:awardCut .38s cubic-bezier(.14,.8,.34,1) both}
+ #ui .rowsOfStats>div,#ui .earnings b{animation:riseEntry .31s .16s both}
+ #ui #gearNum.shiftHint{animation:shiftLight .32s ease-in-out infinite}
+ #ui #quickTray:not([hidden]){animation:riseEntry .13s ease-out both}
+ #ui[data-screen=drive] .raceLine{animation:riseEntry .23s ease-out both}
+}
+@media(pointer:coarse),(max-width:850px){
+ #ui :is(.pauseDeck,.tools .ikey,.menuStack,.panel,.gpsPod,.raceLine,.speedPod){backdrop-filter:none!important}
+ #performance{top:auto;bottom:calc(env(safe-area-inset-bottom,0px) + 5px);font-size:clamp(8px,1.04vw,11px);line-height:1.22;max-width:46vw;padding:4px}
+}
+@media(max-width:660px) and (orientation:portrait){#performance{bottom:36%;max-width:82vw}}
+@media(prefers-reduced-motion:reduce){
+ #ui *,#loading *{animation-duration:.001ms!important;transition-duration:.001ms!important;animation-iteration-count:1!important}
+}
+

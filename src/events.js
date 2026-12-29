@@ -279,3 +279,5 @@ function start(mode = 0, target = 4) {
   if (mode) fxTone(535, 498, 0.155);
   drawUI();
 }
+
+;

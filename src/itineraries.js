@@ -82,8 +82,16 @@ function eventText(m) {
   return m === 17 ? signature[id].name : modes[m];
 }
 function launchScreen(i, phase) {
+  if(i===10&&!trackStills[10])regionCover();
   const splash = $("loading");
   splash.hidden = false;
+  if(phase>0&&splash.dataset.country===String(i)&&splash.querySelector(".rail span")){
+    const bar=splash.querySelector(".rail span");bar.style.width=phase*25+"%";
+    const text=splash.querySelector("small");
+    if(text)text.textContent=["Preparing route","Building roads","Building scenery","Setting up cameras","Ready"][phase];
+    return;
+  }
+  splash.dataset.country=String(i);
   splash.style.background =
     'linear-gradient(90deg,#050b12f7,#050b12b0 47%,#050b1244),url("' +
     trackStills[i] +
@@ -115,16 +123,16 @@ function launchScreen(i, phase) {
     "</p></div>";
 }
 const nextPaint = () =>
-  new Promise((resolve) =>
-    requestAnimationFrame(() => requestAnimationFrame(resolve)),
-  );
+  new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,0)));
 async function buildTravel(i, stage = false) {
   if (switching) return;
   switching = true;
   launchScreen(i, 0);
   await nextPaint();
   park();
+  trafficGrid.clear();trackLog.length=0;
   view?.dispose();
+  smallAudioList.length=0;if(A?.others)for(const ch of A.others)ch.a=null;
   view = null;
   game = null;
   page = "home";
@@ -142,7 +150,7 @@ async function buildTravel(i, stage = false) {
   sceneSeed = seed;
   launchScreen(i, 2);
   await nextPaint();
-  view = scene();
+  view = await scene();
   launchScreen(i, 3);
   await nextPaint();
   if (stage) {
@@ -151,10 +159,12 @@ async function buildTravel(i, stage = false) {
     page = "prep";
   }
   drawUI();
+  // Let the actual first camera and materials become resident under the loading layer.
+  view.frame(performance.now()*.001,0,player);
   launchScreen(i, 4);
   await nextPaint();
   $("loading").hidden = true;
-  last = performance.now();
+  resetPacing();
   switching = false;
 }
 let switching = false;
@@ -240,3 +250,5 @@ const seq = (n) => String(n).padStart(2, "0"),
   money = (n) => Math.round(n).toLocaleString("en-US"),
   today = () => new Date().toDateString(),
   xpProgress = () => Math.floor((save.xp % 500) / 5);
+
+;

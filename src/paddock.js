@@ -87,6 +87,13 @@ function turnSignal(s){
  for(let b of ui.querySelectorAll('[data-a=turn]'))b.classList.toggle('active',+b.dataset.n===signalMode);
 }
 function driverTools(a,n){
+  if(a==="articulate"&&(n==="doors"||n==="hood")){
+    displayPanels[n]=!displayPanels[n];
+    const button=ui.querySelector('[data-a=articulate][data-n='+n+']');
+    if(button){button.textContent=(displayPanels[n]?"Close ":"Open ")+n;button.classList.toggle("on",displayPanels[n])}
+    if(displayPanels[n]){inspect="orbit";autoSpin=false;spin=n==="hood"?.68:1.07;liftCam=n==="hood"?2.48:1.65;distanceCam=7.8}
+    cue();return true;
+  }
   if(a==='tools'){
     let tray=$('quickTray');tray.hidden=!tray.hidden;ui.classList.toggle('trayOpen',!tray.hidden);
     ui.querySelector('[data-a=tools]').setAttribute('aria-expanded',!tray.hidden);return true;
@@ -108,6 +115,7 @@ function driverTools(a,n){
 }
 // Controller and touch input can change mid-session without resetting the race.
 document.addEventListener('pointerdown',e=>{
+  if(switching)return;
   if(e.pointerType==='touch'||e.pointerType==='pen')changeDevice('touch');
   if(page!=='drive'||e.target.closest('button,.mobileDrive,.stickSlot,.gpsPod,#quickTray,.telemetry,.raceLine'))return;
   if(lookAround.id!=null)return;
@@ -143,4 +151,7 @@ function statusHUD(p){
   const val=(n,x,u='%',warning=x<25)=>'<span class="'+(warning?'warn':'')+'">'+glyph(n)+'<b>'+Math.round(x)+u+'</b></span>';
   return val('fuel',p.fuel)+val('car',100-p.damage)+val('temp',t,'°C',t>=108);
 }
-regionCover();
+// Build the cover on demand for existing careers outside Maharashtra.
+if((save.lastMap??10)===10)regionCover();
+
+;

@@ -1,7 +1,111 @@
+// Frame scheduler, resource budgets and instrument sampling.
+const deviceBudget = Object.freeze({
+  cores:navigator.hardwareConcurrency||6, ram:navigator.deviceMemory||8,
+  modest:(navigator.hardwareConcurrency||6)<=4 || (navigator.deviceMemory||8)<=4,
+  handheld:mobileGPU, reduced:matchMedia('(prefers-reduced-motion: reduce)')
+});
+const performanceState = {
+  load:0, avg:0, jitter:0, frames:0, elapsed:0, slow:0, spare:0, cool:0,
+  cadence:0, sampleCount:0, monitorTime:0, monitorFrames:0, total:0,
+  meanFPS:0, elapsedCPU:0, elapsedPhysics:0, active:0, chunks:0,
+  particles:0, traffic:0, visible:0, rendered:0, lastAudio:-1, lastMix:-1,
+  paused:false, nextTiles:0, assigned:0
+};
+const budget=performanceState;
+const targetHz=()=>save.pro.limit || (mobileGPU&&deviceBudget.modest?30:60);
+const approach=(a,b,rate,dt)=>a+(b-a)*(-Math.expm1(-rate*dt));
+const dist2=(a,b)=>(a.x-b.x)**2+(a.z-b.z)**2;
+const wrappedAngle=(d)=>atan2(sin(d),cos(d));
+const noList=Object.freeze([]);
+function resetBudget(){
+  Object.assign(budget,{load:0,avg:0,jitter:0,frames:0,elapsed:0,slow:0,spare:0,cool:1.5,cadence:0});
+  ratioTrim=1;
+}
+function resetPacing(){
+  last=performance.now();accumulator=deadline=0;resetPose();
+  Object.assign(budget,{frames:0,elapsed:0,slow:0,spare:0,avg:0,jitter:0,
+    monitorTime:0,monitorFrames:0,total:0,meanFPS:0,elapsedCPU:0,elapsedPhysics:0});
+}
+function chooseProfile(i){
+  if(i===6){save.pro.presetName=6;return}
+  const auto=i===5, saver=i===7;
+  let q=auto?(deviceBudget.modest?1:mobileGPU?1:2):saver?0:min(i,3);
+  quality=q;
+  for(let k in gfx)gfx[k]=q;
+  if(auto){
+    gfx.tex=deviceBudget.ram>=4?2:1;
+    gfx.shadow=1;gfx.reflect=1;
+    if(mobileGPU){gfx.post=1;gfx.ao=deviceBudget.modest?0:1}
+  }
+  if(i===0||saver){gfx.tex=1;gfx.range=1;gfx.detail=1;gfx.reflect=saver?0:1}
+  const hadSaver=save.pro.presetName===7;
+  save.pro.presetName=i;
+  save.pro.resolution=0;save.adapt=auto||saver;
+  save.scale=saver?.85:i===4?1.15:1;
+  if(saver||auto&&deviceBudget.modest&&mobileGPU)save.pro.limit=30;
+  else if(hadSaver)save.pro.limit=60;
+  save.pro.bloom=q>=2;save.pro.blur=i===4;save.pro.dof=q>0;
+  save.pro.particles=q===0?0:q===3?2:1;
+  if(saver)save.mirror=false;
+  if(i===4)save.mirror=true;
+  resetBudget();
+}
+if(!save.graphics)chooseProfile(5);
+// One-time lightweight setup for smooth play; Settings can raise it again.
+if(!save.liteApplied){chooseProfile(0);gfx.shadow=0;gfx.reflect=0;save.scale=.75;save.adapt=true;save.mirror=false;save.pro.bloom=save.pro.dof=save.pro.blur=false;save.pro.presetName=6;save.liteApplied=true}
+function budgetStep(dt){
+  if(!save.adapt||dt<=0||dt>1||page!=="drive"||game.t<.75)return;
+  const b=budget, ms=dt*1000,target=1000/targetHz();
+  if(!b.avg)b.avg=ms;
+  b.avg=approach(b.avg,min(ms,target*4),3,dt);
+  b.jitter=approach(b.jitter,abs(ms-b.avg),2.2,dt);
+  b.cool=max(0,b.cool-dt);b.elapsed+=dt;b.frames++;
+  if(b.elapsed<1.15)return;
+  const measured=b.elapsed*1000/b.frames;
+  const load=max(measured,b.avg*.83+measured*.17);
+  b.slow=load>target*1.125||b.jitter>target*.39?b.slow+1:0;
+  b.spare=load<target*1.042&&b.jitter<target*.135?b.spare+1:0;
+  b.elapsed=b.frames=0;
+  if(b.cool>0)return;
+  let delta=0;
+  if(b.slow>=2||load>target*1.7)delta=1;
+  else if(b.spare>=6)delta=-1;
+  if(!delta)return;
+  const level=cl(b.load+delta,0,7);
+  if(level===b.load)return;
+  b.load=level;b.slow=b.spare=0;b.cool=delta===1?2.3:7;
+  const next=[1,1,1,.91,.84,.77,.71,.65][level];
+  if(next!==ratioTrim){ratioTrim=next;size()}
+}
+function meters(now,ms,phys,dt){
+  if(!save.pro.stats||page!=="drive"||!dt)return;
+  const b=budget;
+  b.monitorTime+=dt;b.monitorFrames++;b.total+=dt;b.meanFPS++;
+  b.elapsedCPU+=performance.now()-ms;b.elapsedPhysics+=phys;
+  if(b.monitorTime<.5)return;
+  const el=$("performance"),n=b.monitorFrames;
+  if(el){
+    const t=performance.memory?.usedJSHeapSize;
+    el.textContent=[
+      (n/b.monitorTime).toFixed(1)+" FPS    AVG "+(b.meanFPS/b.total).toFixed(1)+"    "+(1000*b.monitorTime/n).toFixed(1)+" ms",
+      "CPU "+(b.elapsedCPU/n).toFixed(1)+"   PHYS "+(b.elapsedPhysics/n).toFixed(2)+"   GPU "+(stats.gpu==null?"—":stats.gpu.toFixed(1))+" ms",
+      R.info.render.calls+" calls   "+Math.round(R.info.render.triangles/1000)+"k tris   "+b.active+" objects",
+      b.traffic+" traffic   "+b.visible+" models   "+b.chunks+" tiles   "+b.particles+" FX",
+      realPixels+"   "+profiles[save.pro.presetName]+(save.adapt?" · A"+b.load:""),
+      R.info.memory.geometries+" geo   "+R.info.memory.textures+" textures"+(t?"   "+Math.round(t/1048576)+" MB JS":"")
+    ].join("\n");
+  }
+  b.monitorFrames=b.monitorTime=b.elapsedCPU=b.elapsedPhysics=0;
+}
+function clearCounters(){
+  while(gpuQueue.length)gl.deleteQuery(gpuQueue.pop());
+  stats.gpu=null;
+}
+
 function buildRenderer() {
   try {
     return new T.WebGLRenderer({
-      antialias: !mobileGPU,
+      antialias: false,
       powerPreference: "high-performance",
     });
   } catch (err) {
@@ -13,6 +117,7 @@ function buildRenderer() {
 const R = buildRenderer();
 R.domElement.addEventListener("webglcontextlost", (e) => {
   e.preventDefault();
+  worldEpoch++;
   if (page === "drive") act("page", "pause");
   park();
   keep();
@@ -20,15 +125,9 @@ R.domElement.addEventListener("webglcontextlost", (e) => {
   $("loading").innerHTML =
     '<div class="travelTitle"><h2>Graphics interrupted</h2><p>Waiting for the graphics device.</p></div>';
 });
-R.domElement.addEventListener("webglcontextrestored", () => {
-  gpuQueue = [];
-  view?.dispose();
-  solids = {};
-  seed = sceneSeed;
-  view = scene();
-  $("loading").hidden = true;
-  size();
-  drawUI();
+R.domElement.addEventListener("webglcontextrestored",()=>{
+  gpuQueue.length=0;stats.gpu=null;switching=false;
+  if(view)refreshWorld();else travel(id);
 });
 $("world").append(R.domElement);
 R.outputEncoding = T.sRGBEncoding;
@@ -54,30 +153,38 @@ const gl = R.getContext(),
     ? gl.getExtension("EXT_disjoint_timer_query_webgl2")
     : null;
 R.info.autoReset = false;
-function size() {
+const bufferCap=min(R.capabilities.maxTextureSize,gl.getParameter(gl.MAX_RENDERBUFFER_SIZE));
+let displaySignature="",resizePending=false;
+function deferResize(){
+  if(resizePending)return;
+  resizePending=true;
+  requestAnimationFrame(()=>{resizePending=false;size();lastStill=0;stickBounds=null});
+}
+function size(){
   let w = max(1, innerWidth),
     h = max(1, innerHeight),
     pref = save.pro.resolution;
   let base = pref
     ? pref / min(w, h)
-    : min(devicePixelRatio, mobileGPU ? 1.56 : 1.92) *
+    : min(devicePixelRatio, mobileGPU ? (deviceBudget.modest?1.15:1.55) : 1.92) *
       [0.78, 0.93, 1, 1.13][gfx.aa];
   let wanted = base * save.scale * ratioTrim;
-  let maxSize = min(
-    R.capabilities.maxTextureSize,
-    gl.getParameter(gl.MAX_RENDERBUFFER_SIZE),
-  );
+  let maxSize=bufferCap;
   let maxArea = mobileGPU ? 8400000 : 14000000,
     factor = min(wanted, maxSize / max(w, h), sqrt(maxArea / (w * h)));
   pixelWarning = factor < wanted - 0.001 ? "Hardware or memory cap" : "";
-  R.setPixelRatio(factor);
-  R.setSize(w, h);
+  let sig=w+"x"+h+"@"+factor;
+  if(displaySignature===sig)return;
+  displaySignature=sig;
+  R.setDrawingBufferSize(w,h,factor);
+  R.domElement.style.width=w+"px";
+  R.domElement.style.height=h+"px";
   realPixels = R.domElement.width + " × " + R.domElement.height;
 }
 size();
-onresize = size;
+onresize = deferResize;
 function timeGPU() {
-  if (!timers || !save.pro.stats) return;
+  if (!timers || !save.pro.stats||page!=="drive") return;
   if (
     gpuQueue.length &&
     gl.getQueryParameter(gpuQueue[0], gl.QUERY_RESULT_AVAILABLE)
@@ -87,93 +194,49 @@ function timeGPU() {
       stats.gpu = gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6;
     gl.deleteQuery(q);
   }
-  if (gpuQueue.length < 4) {
+  if (gpuQueue.length < 4 && (budget.monitorFrames%4===0)) {
     let q = gl.createQuery();
+    if(!q)return false;
     gl.beginQuery(timers.TIME_ELAPSED_EXT, q);
     gpuQueue.push(q);
     return true;
   }
 }
-function fpsStats(now, start, cpu) {
-  stats.frames++;
-  let d = now - stats.time;
-  stats.draws = R.info.render.calls;
-  stats.tris = R.info.render.triangles;
-  stats.physics = cpu;
-  stats.lastCpu = performance.now() - start;
-  if (d > 650) {
-    stats.fps = (stats.frames * 1000) / d;
-    stats.frames = 0;
-    stats.time = now;
-    let el = $("performance");
-    if (el)
-      el.textContent = [
-        realPixels,
-        stats.fps.toFixed(1) + " FPS",
-        stats.draws + " draws",
-        Math.round(stats.tris / 1000) + "k triangles",
-        stats.lastCpu.toFixed(1) + " ms CPU incl. submit",
-        cpu.toFixed(2) + " ms physics",
-        stats.gpu === null ? "GPU timer n/a" : stats.gpu.toFixed(1) + " ms GPU",
-        performance.memory
-          ? Math.round(performance.memory.usedJSHeapSize / 1048576) + " MB heap"
-          : "",
-      ].join("  ·  ");
-  }
-}
-function rasterMode(i) {
-  let preset = +i;
-  save.pro.presetName = preset;
-  let auto = preset === 5;
-  quality = auto
-    ? mobileGPU || navigator.hardwareConcurrency <= 4
-      ? 1
-      : 2
-    : min(preset, 3);
-  for (let k of Object.keys(gfx)) gfx[k] = quality;
-  if (auto) {
-    gfx.shadow = 1;
-    gfx.reflect = 1;
-  }
-  save.pro.resolution = 0;
-  save.scale = 1;
-  save.adapt = auto;
-  ratioTrim = 1;
-  save.pro.bloom = quality >= 2;
-  save.pro.blur = preset === 4;
-  save.pro.dof = quality > 0;
-  save.pro.particles = quality === 0 ? 0 : quality === 3 ? 2 : 1;
-  if (preset === 4) {
-    save.scale = 1.15;
-    save.mirror = true;
-  }
+function rasterMode(i){
+  const before=[gfx.tex,gfx.shadow,gfx.reflect].join();
+  chooseProfile(+i);
   size();
-  refreshWorld();
+  if([gfx.tex,gfx.shadow,gfx.reflect].join()!==before)refreshWorld();
 }
-function refreshWorld() {
-  let lastSeed = seed;
-  solids = {};
-  seed = sceneSeed;
-  view?.dispose();
-  view = scene();
-  seed = lastSeed;
-  resetPose();
+async function refreshWorld(){
+  if(switching)return;
+  const priorSeed=seed;
+  switching=true;
+  try{
+    launchScreen(id,2);await nextPaint();
+    view?.dispose();view=null;solids={};seed=sceneSeed;
+    view=await scene();resetPose();size();drawUI();
+    $("loading").hidden=true;
+  }catch(e){showFailure(e)}
+  finally{seed=priorSeed;switching=false;resetPacing()}
 }
-function updateTiming(dt) {
-  if (!save.adapt || dt <= 0 || page !== "drive" || game.t < 1) return;
-  budgetTime += dt;
-  budgetFrames++;
-  if (budgetTime < 2.6) return;
-  let fps = budgetFrames / budgetTime,
-    aim = min(60, save.pro.limit || 60),
-    before = ratioTrim;
-  if (fps < aim * 0.79) ratioTrim = max(0.53, ratioTrim - 0.12);
-  else if (fps > aim * 0.94) ratioTrim = min(1, ratioTrim + 0.04);
-  if (ratioTrim !== before) size();
-  budgetTime = budgetFrames = 0;
+// Split deterministic world generation into cooperative, cancellable slices.
+let worldEpoch=0;
+async function scene(){
+  const ticket=++worldEpoch, tasks=assembleScene();
+  let next=performance.now()+7;
+  for(;;){
+    if(ticket!==worldEpoch||gl.isContextLost()){tasks.return();throw Error("Graphics device interrupted")}
+    let item=tasks.next();
+    if(item.done)return item.value;
+    if(performance.now()<next)continue;
+    const meter=$("loading").querySelector(".rail span");
+    if(meter)meter.style.width=(50+25*item.value)+"%";
+    await new Promise(resolve=>requestAnimationFrame(resolve));
+    next=performance.now()+(mobileGPU?6:9);
+  }
 }
-
-function scene() {
+function* assembleScene() {
   const S = new T.Scene(),
     cam = new T.PerspectiveCamera(60, 1, 0.12, 4000),
     cube = new T.WebGLCubeRenderTarget([64, 128, 256, 512][gfx.reflect], {
@@ -290,6 +353,71 @@ gl_FragColor=vec4(mix(c,haze,max(fg,1.-smoothstep(0.,.25,d.y))),1.);
     }
   }
 
+  // Isolate existing surfaces on their own hinges. Indexed faces share the original skin buffers.
+  function hinges(root,paint,liner,metal){
+    const hinges=[],shell=root.children[0],glass=root.children[1];
+    function pivot(x,y,z,kind,sign){
+      const joint=new T.Group();
+      joint.position.set(x,y,z);joint.name=kind;
+      root.add(joint);hinges.push({joint,kind,sign,slot:root.children.length-1});
+      return joint;
+    }
+    const left=pivot(-.94,.79,.71,'doors',1),right=pivot(.94,.79,.71,'doors',-1);
+    const hood=pivot(0,.95,.92,'hood',-1);
+    for(let original of [shell,glass]){
+      let geo=original.geometry,a=geo.attributes.position,idx=geo.index.array;
+      const groups=[[],[],[],[]];
+      for(let j=0;j<idx.length;j+=3){
+        const u=idx[j],v=idx[j+1],w=idx[j+2];
+        const x=(a.getX(u)+a.getX(v)+a.getX(w))/3;
+        const y=(a.getY(u)+a.getY(v)+a.getY(w))/3;
+        const z=(a.getZ(u)+a.getZ(v)+a.getZ(w))/3;
+        const door=z>-.79&&z<.71&&y>.294&&abs(x)>(original===glass?.669:.795);
+        const lid=original===shell&&z>.93&&z<2.106&&y>.48&&abs(x)<.697;
+        groups[door?(x<0?1:2):lid?3:0].push(u,v,w);
+      }
+      geo.setIndex(groups[0]);
+      for(let k=1;k<=3;k++){
+        if(!groups[k].length)continue;
+        const moved=new T.BufferGeometry(),axis=[null,left,right,hood][k];
+        for(let key of Object.keys(geo.attributes))moved.setAttribute(key,geo.attributes[key]);
+        moved.setIndex(groups[k]);
+        const obj=mesh(moved,original.material,-axis.position.x,-axis.position.y,-axis.position.z,axis);
+        obj.castShadow=true;
+      }
+    }
+    const bay=new T.Group();root.add(bay);
+    const bayIndex=root.children.length-1;
+    const block=(group,mat,x,y,z,w,h,d)=>{
+      const o=mesh(box,mat,x,y,z,group);o.scale.set(w,h,d);return o
+    };
+    block(bay,liner,0,.42,1.515,1.47,.12,1.26);
+    block(bay,liner,0,.533,1.49,.82,.18,.74);
+    for(let k of [-1,1]){
+      const door=k<0?left:right;
+      block(door,liner,-.077*k,-.145,-.76,.065,.476,1.23);
+      block(door,metal,-.118*k,-.054,-.92,.047,.034,.255);
+      block(bay,metal,.275*k,.65,1.44,.21,.14,.58).rotation.z=k*.19;
+      for(let i=0;i<4;i++){
+        const t=mesh(cyl,metal,.462*k,.594,1.18+.136*i,bay);
+        t.rotation.z=PI/2;t.scale.set(.079,.231,.079);
+      }
+    }
+    const anim={hood:0,doors:0};
+    const motion=(dt,inside)=>{
+      for(let key of ["hood","doors"]){
+        if(inside)springAxis(anim,key,+displayPanels[key],10.5,dt);
+        else anim[key]=anim[key+"V"]=0;
+      }
+      for(let h of hinges){
+        const v=anim[h.kind]*h.sign;
+        if(h.kind==="doors")h.joint.rotation.y=v*.97;
+        else h.joint.rotation.x=v*.99;
+      }
+      bay.visible=anim.hood>.005;
+    };
+    motion(0,false);root.hingeMotion=motion;root.hingeList=hinges;root.baySlot=bayIndex;
+  }
   function car(color, index = 0, lite = false) {
     const g = new T.Group(),
       paint = new T.MeshPhysicalMaterial({
@@ -670,7 +798,9 @@ gl_FragColor=vec4(mix(c,haze,max(fg,1.-smoothstep(0.,.25,d.y))),1.);
           disc(0.257, 0.032, 0.165, alloy);
           continue;
         }
-        disc(0.263, 0.021, 0.177, alloy);
+        const rotor=std({color:0x686a6c,metalness:.8,roughness:.39,emissive:0xe9410c,emissiveIntensity:0});
+        disc(.263,.021,.177,rotor);
+        g.wheels[g.wheels.length-1].rotor=rotor;
         disc(0.087, 0.064, 0.197, trim);
         disc(0.047, 0.068, 0.198, alloy);
         for (let r of [0.307, 0.288, 0.109])
@@ -854,7 +984,7 @@ gl_FragColor=vec4(mix(c,haze,max(fg,1.-smoothstep(0.,.25,d.y))),1.);
         );
         indicator.name = "blink" + k;
       }
-      panel(0, 1.227, -2.1, 2, 0.065, 0.233, shadeMat, wing).rotation.x = 0.095;
+      const airBrake=panel(0, 1.227, -2.1, 2, 0.065, 0.233, shadeMat, wing);airBrake.rotation.x=.095;
       panel(0, 0.875, 0.61, 1.47, 0.19, 0.44, upholstery, g);
       let gauge = tex(
         (x) => {
@@ -1455,18 +1585,26 @@ gl_FragColor=vec4(mix(c,haze,max(fg,1.-smoothstep(0.,.25,d.y))),1.);
             o.position.z = -2.44 - o.scale.y * 0.36;
           }
         });
+        if(g.lastSpokes!==s.spokes){g.lastSpokes=s.spokes;
         for (let q of g.wheels) {
           let w = q.w;
           w.children[w.userData.altIndex].visible = !!s.spokes;
           for (let o of w.children)
             if (o.geometry?.type === "TubeGeometry") o.visible = !s.spokes;
         }
+        }
         g.instrument.rotation.z = 2.16 - p.rpm * 0.00056;
       };
 
-      g.styleCar = (a, p, t) => {
+      g.styleCar = (a,p,t,dt) => {
         g.accessories(a, p, t);
-        g.wear(p);g.breakGlass?.(p);
+        if(g.wearKey!==p.damage){g.wearKey=p.damage;g.wear(p);g.breakGlass?.(p)}
+        const deploy=page==="drive"&&a.wing?cl((abs(p.v)-25)/22)*(p.brake?1:.26):0;
+        airBrake.rotation.x=approach(airBrake.rotation.x,.095-deploy*.53,8,dt);
+        wing.position.y=approach(wing.position.y,deploy*.091,9,dt);
+        g.hingeMotion?.(dt,page==="garage");
+        const coded=a.finish+4*(a.tint+4*(a.roof+2*(a.rims+3*(a.wing+2*(a.kit+2*a.stripes)))));
+        if(coded!==g.styling){g.styling=coded;
         paint.roughness = [0.19, 0.74, 0.11][a.finish];
         paint.metalness = [0.49, 0.09, 0.15][a.finish];
         paint.clearcoat = [1, 0.04, 1][a.finish];
@@ -1476,6 +1614,10 @@ gl_FragColor=vec4(mix(c,haze,max(fg,1.-smoothstep(0.,.25,d.y))),1.);
         stripes.visible = !!a.stripes;
         g.children[2].material = a.roof ? shadeMat : paint;
         alloy.color.set([0xbec9d2, 0x24272a, 0xbf8a42][a.rims]);
+        }
+        const blinkFrame=signalMode*(sin(t*10)>0?1:0),reverse=p.gear<0;
+        if(g.lastBlink===blinkFrame&&g.lastReverse===reverse)return;
+        g.lastBlink=blinkFrame;g.lastReverse=reverse;
         for (let o of g.children) {
           if (o.name === "reverse") o.visible = p.gear < 0;
           if (o.name.startsWith("blink"))
@@ -1527,6 +1669,7 @@ gl_FragColor=vec4(mix(c,haze,max(fg,1.-smoothstep(0.,.25,d.y))),1.);
           consolidate(obj);
     }
     consolidate(g, 3, [g.instrument]);
+    if(!lite)hinges(g,paint,blackPipe,alloy);
     S.add(g);
     return g;
   }
@@ -1552,15 +1695,29 @@ gl_FragColor=vec4(mix(c,haze,max(fg,1.-smoothstep(0.,.25,d.y))),1.);
     rock = new T.DodecahedronGeometry(0.55),
     groups = new Map(),
     obj = new T.Object3D(),
-    batches = [];
+    worldStatic = [];
   function put(mat, x, y, z, w, h, d, geo = box, angle = 0, tilt = 0) {
-    let k = [mat.id, geo.id, Math.floor(x / 230), Math.floor(z / 230)].join();
-    if (!groups.has(k)) groups.set(k, { mat, geo, x, z, list: [] });
+    const ix=Math.floor(x/230),iz=Math.floor(z/230),cell=ix*10000+iz;
+    let entry=groups.get(cell);
+    if(!entry){
+      entry={x:(ix+.5)*230,z:(iz+.5)*230,parts:new Map(),bounds:new T.Box3(),resident:false};
+      groups.set(cell,entry);
+    }
+    const k=mat.id*1048576+geo.id;
+    let chunk=entry.parts.get(k);
+    if(!chunk){chunk={mat,geo,list:[],radius:0};entry.parts.set(k,chunk)}
     obj.position.set(x, y, z);
     obj.scale.set(w, h, d);
     obj.rotation.set(tilt, angle, 0, "YXZ");
     obj.updateMatrix();
-    groups.get(k).list.push(obj.matrix.clone());
+    // Affine transform, final row implicit.
+    const a=obj.matrix.elements;
+    chunk.list.push(a[0],a[1],a[2],a[4],a[5],a[6],a[8],a[9],a[10],a[12],a[13],a[14]);
+    let r=.88*sqrt(w*w+h*h+d*d);
+    const lo=entry.bounds.min,hi=entry.bounds.max;
+    lo.x=min(lo.x,x-r);lo.y=min(lo.y,y-r);lo.z=min(lo.z,z-r);
+    hi.x=max(hi.x,x+r);hi.y=max(hi.y,y+r);hi.z=max(hi.z,z+r);
+    chunk.radius=max(chunk.radius,r);
   }
   let steel = std({ color: 0x596269, metalness: 0.32 }),
     white = std({ color: 0xe0dfd4 }),
@@ -1603,7 +1760,8 @@ gl_FragColor=vec4(mix(c,haze,max(fg,1.-smoothstep(0.,.25,d.y))),1.);
       1,
     );
   }
-  function surface(kind, base, repeat) {
+  const asphaltSurfaces=new Map();
+  function* surface(kind,base,repeat,progress) {
     let savedSeed = seed;
     seed = 1531 + kind.length * 3 + repeat;
     let N = (
@@ -1617,6 +1775,12 @@ gl_FragColor=vec4(mix(c,haze,max(fg,1.-smoothstep(0.,.25,d.y))),1.);
             ]
       )[gfx.tex],
       c = document.createElement("canvas");
+    const token=kind+"|"+base+"|"+N,stored=asphaltSurfaces.get(token);
+    if(stored){
+      c.width=c.height=N;c.getContext("2d").drawImage(stored.map.image,0,0);
+      const copy=stored.map.clone();copy.image=c;copy.needsUpdate=true;
+      seed=savedSeed;return {...stored,map:copy};
+    }
     c.width = c.height = N;
     let x = c.getContext("2d"),
       im = x.createImageData(N, N),
@@ -1624,9 +1788,11 @@ gl_FragColor=vec4(mix(c,haze,max(fg,1.-smoothstep(0.,.25,d.y))),1.);
       noise = new Float32Array(N * N),
       rgb = base.match(/\w\w/g).map((s) => parseInt(s, 16));
     for (let f of [4, 12, 47, 155, 510]) {
-      let grid = Float32Array.from({ length: f * f }, () => rand() - 0.5),
+      let grid = new Float32Array(f*f),
         amp = kind === "road" ? (f < 40 ? 7 : 18) : kind === "water" ? 15 : 27;
+      for(let z=0;z<grid.length;z++)grid[z]=rand()-.5;
       for (let j = 0; j < N; j++) {
+        if(!(j%64))yield progress;
         let v = (j * f) / N,
           y = v | 0,
           b = v - y,
@@ -1648,6 +1814,7 @@ gl_FragColor=vec4(mix(c,haze,max(fg,1.-smoothstep(0.,.25,d.y))),1.);
       }
     }
     for (let j = 0; j < N * N; j++) {
+      if((j&131071)===0)yield progress;
       let q = noise[j] + (rand() - 0.5) * (kind === "water" ? 1 : 32);
       for (let i = 0; i < 3; i++) data[j * 4 + i] = rgb[i] + q;
       data[j * 4 + 3] = 255;
@@ -1657,7 +1824,7 @@ gl_FragColor=vec4(mix(c,haze,max(fg,1.-smoothstep(0.,.25,d.y))),1.);
       let t = new T.CanvasTexture(cv);
       t.wrapS = t.wrapT = T.RepeatWrapping;
       t.repeat.set(repeat, repeat);
-      t.anisotropy = [1, 4, 8, 16][gfx.tex];
+      t.anisotropy = min(R.capabilities.getMaxAnisotropy(),[1,4,8,16][gfx.tex]);
       return t;
     }
     let albedo = make(c);
@@ -1666,6 +1833,7 @@ gl_FragColor=vec4(mix(c,haze,max(fg,1.-smoothstep(0.,.25,d.y))),1.);
     img.width = img.height = N;
     let cx = img.getContext("2d");
     for (let j = 0; j < N * N; j++) {
+      if((j&131071)===0)yield progress;
       let f = noise[j];
       data[4 * j] = cl(230 + f, 135, 255);
       data[4 * j + 1] = cl(208 + f * 2, 80, 255);
@@ -1676,6 +1844,7 @@ gl_FragColor=vec4(mix(c,haze,max(fg,1.-smoothstep(0.,.25,d.y))),1.);
       norm = document.createElement("canvas");
     norm.width = norm.height = N;
     for (let j = 0; j < N * N; j++) {
+      if((j&131071)===0)yield progress;
       let a = noise[j],
         b = noise[(j + 1) % noise.length],
         d = noise[(j + N) % noise.length];
@@ -1685,7 +1854,7 @@ gl_FragColor=vec4(mix(c,haze,max(fg,1.-smoothstep(0.,.25,d.y))),1.);
     }
     norm.getContext("2d").putImageData(im, 0, 0);
     seed = savedSeed;
-    return {
+    let result={
       map: albedo,
       normalMap: make(norm),
       roughnessMap: orm,
@@ -1693,6 +1862,12 @@ gl_FragColor=vec4(mix(c,haze,max(fg,1.-smoothstep(0.,.25,d.y))),1.);
       aoMap: orm,
       aoMapIntensity: 0.7,
     };
+    if(kind==="road"){
+      const neutral=document.createElement("canvas");neutral.width=neutral.height=N;
+      neutral.getContext("2d").drawImage(c,0,0);let template=albedo.clone();template.image=neutral;
+      asphaltSurfaces.set(token,{...result,map:template});
+    }
+    return result;
   }
   function canopy(variant) {
     let c = document.createElement("canvas");
@@ -1801,15 +1976,16 @@ gl_FragColor=vec4(mix(c,haze,max(fg,1.-smoothstep(0.,.25,d.y))),1.);
       roughness: 0.95,
     });
   }
-  let crowns = [0, 1, 2].map(canopy),
-    foliage = new T.PlaneGeometry(1, 1),
+  let crowns=[];
+  for(let i=0;i<3;i++){crowns.push(canopy(i));yield .016*(i+1)}
+  let foliage=new T.PlaneGeometry(1,1),
     street = [],
     windowMats = [];
 
-  let turf = surface(
+  let turf = yield* surface(
     "soil",
     "#" + (id === 1 ? 0x5f673b : map[4]).toString(16).padStart(6, "0"),
-    590,
+    590,.05,
   );
 
   // One shared surface, coarse horizon and streamed near patches. Each tile samples
@@ -1818,13 +1994,14 @@ gl_FragColor=vec4(mix(c,haze,max(fg,1.-smoothstep(0.,.25,d.y))),1.);
     terrainTiles = [],
     tileSpan = 384;
   terrainFinish(earthMat);
-  function heightTile(b, n) {
+  function* heightTile(b, n) {
     const g = new T.PlaneGeometry(tileSpan, tileSpan, n, n);
     g.rotateX(-PI / 2);
     const p = g.attributes.position,
       c = [],
       uv = g.attributes.uv;
     for (let i = 0; i < p.count; i++) {
+      if(n>16&&i>0&&i%((n+1)*2)===0)yield;
       let x = p.getX(i) + b.x,
         z = p.getZ(i) + b.z,
         h = land(x, z);
@@ -1832,13 +2009,10 @@ gl_FragColor=vec4(mix(c,haze,max(fg,1.-smoothstep(0.,.25,d.y))),1.);
         n > 16 &&
         (i % (n + 1) === 0 || i % (n + 1) === n || i <= n || i >= n * (n + 1))
       ) {
-        let X = Math.floor(x / 24) * 24,
-          Z = Math.floor(z / 24) * 24;
-        h = mix(
-          mix(land(X, Z), land(X + 24, Z), (x - X) / 24),
-          mix(land(X, Z + 24), land(X + 24, Z + 24), (x - X) / 24),
-          (z - Z) / 24,
-        );
+        const pos=b.base.attributes.position;
+        const u=(i%(n+1))*16/n,v=Math.floor(i/(n+1))*16/n;
+        const m=min(15,Math.floor(u)),l=min(15,Math.floor(v)),j=l*17+m;
+        h=mix(mix(pos.getY(j),pos.getY(j+1),u-m),mix(pos.getY(j+17),pos.getY(j+18),u-m),v-l);
       }
       p.setY(i, h);
       uv.setXY(i, x / 6144, -z / 6144);
@@ -1866,33 +2040,68 @@ gl_FragColor=vec4(mix(c,haze,max(fg,1.-smoothstep(0.,.25,d.y))),1.);
   }
   for (let i = -8; i < 8; i++)
     for (let j = -8; j < 8; j++) {
+      if((j+8)%4===0)yield .05+.13*((i+8)*16+j+8)/256;
       let b = { x: (i + 0.5) * tileSpan, z: (j + 0.5) * tileSpan };
-      b.base = heightTile(b, 16);
+      b.base = heightTile(b,16).next().value;
       b.o = mesh(b.base, earthMat, b.x, 0, b.z);
       b.o.receiveShadow = true;
+      b.o.updateMatrix();b.o.matrixAutoUpdate=false;
       terrainTiles.push(b);
     }
-  let tileAnchor = null;
-  function streamTiles(p) {
-    let pick = null,
-      nearest = Infinity;
-    for (let b of terrainTiles) {
-      let d = hypot(b.x - p.x, b.z - p.z);
-      b.o.visible = d < S.fog.far + 365;
-      if (d > 739 && b.high) {
-        b.o.geometry = b.base;
-        b.high.dispose();
-        b.high = null;
+  // Collision heights stay available while individual fine terrain levels stream.
+  const terrainJobs={pick:null,iterator:null,task:0,closed:false,queued:[],stamp:-1,x:1e8,z:1e8};
+  const whenIdle=window.requestIdleCallback?(cb=>window.requestIdleCallback(cb,{timeout:85})):(cb=>setTimeout(cb,12));
+  function stopTiles(){
+    const j=terrainJobs;j.closed=true;
+    if(j.task)(window.cancelIdleCallback||window.clearTimeout).call(window,j.task);
+    j.iterator?.return();j.iterator=null;j.queued.length=0;
+  }
+  function refineTiles(deadline){
+    const j=terrainJobs;j.task=0;
+    if(j.closed||document.hidden||page!=="drive"&&page!=="photo"&&page!=="replay")return;
+    if(!j.iterator){
+      if(!j.queued.length)return;
+      j.pick=j.queued.shift();
+      j.iterator=heightTile(j.pick,[32,48,64,80][gfx.detail]);
+    }
+    const end=performance.now()+(mobileGPU?.85:1.75);
+    do {
+      const item=j.iterator.next();
+      if(item.done){
+        const b=j.pick;
+        if(!j.closed&&b.want){
+          b.high?.dispose();b.high=item.value;b.o.geometry=b.high;b.level=gfx.detail;
+        }else item.value.dispose();
+        j.iterator=j.pick=null;break;
       }
-      if (!b.high && d < 510 && d < nearest) {
-        nearest = d;
-        pick = b;
+    }while(performance.now()<end&&(!deadline||deadline.timeRemaining()>.4));
+    if(!j.closed&&(j.iterator||j.queued.length))j.task=whenIdle(refineTiles);
+  }
+  function streamTiles(p,t){
+    const j=terrainJobs;
+    if(t-j.stamp<.19&&dist2(j,p)<16**2&&j.gfx===gfx.detail){
+      if(!j.task&&(j.iterator||j.queued.length))j.task=whenIdle(refineTiles);
+      return;
+    }
+    j.stamp=t;j.x=p.x;j.z=p.z;j.gfx=gfx.detail;j.queued.length=0;
+    const ahead=cl((p.v||0)*2.6,-95,205),
+      x=p.x+sin(p.yaw)*ahead,z=p.z+cos(p.yaw)*ahead;
+    let count=0;
+    for(const b of terrainTiles){
+      const d=dist2(b,p),lead=(b.x-x)**2+(b.z-z)**2;
+      b.o.visible=d<(S.fog.far+361)**2;
+      if(b.o.visible)count++;
+      b.want=d<491**2||lead<486**2;
+      if(d>765**2&&b.high){
+        b.o.geometry=b.base;b.high.dispose();b.high=null;
+      }
+      if(b.want&&b!==j.pick&&(!b.high||b.level!==gfx.detail)){
+        b.priority=d*.64+lead*.36;j.queued.push(b);
       }
     }
-    if (pick) {
-      pick.high = heightTile(pick, [32, 48, 64, 80][gfx.detail]);
-      pick.o.geometry = pick.high;
-    }
+    budget.chunks=count;
+    j.queued.sort((a,b)=>a.priority-b.priority);
+    if(!j.task&&(j.iterator||j.queued.length))j.task=whenIdle(refineTiles);
   }
 
   const ocean = mesh(
@@ -1903,7 +2112,7 @@ gl_FragColor=vec4(mix(c,haze,max(fg,1.-smoothstep(0.,.25,d.y))),1.);
       gfx.detail < 1 ? 80 : 160,
     ),
     std({
-      ...surface(
+      ...(yield* surface(
         "water",
         id === 5
           ? "#87bece"
@@ -1912,8 +2121,8 @@ gl_FragColor=vec4(mix(c,haze,max(fg,1.-smoothstep(0.,.25,d.y))),1.);
             : id === 1
               ? "#205c78"
               : "#12566c",
-        180,
-      ),
+        180,.18,
+      )),
       normalScale: new T.Vector2(0.24, 0.34),
       roughness: 0.27,
       metalness: 0.32,
@@ -1933,6 +2142,7 @@ gl_FragColor=vec4(mix(c,haze,max(fg,1.-smoothstep(0.,.25,d.y))),1.);
   ridge.rotateX(-PI / 2);
   let rp = ridge.attributes.position;
   for (let i = 0; i < rp.count; i++) {
+    if((i&4095)===0)yield .18+.018*i/rp.count;
     let x = rp.getX(i),
       z = rp.getZ(i),
       r = hypot(x, z),
@@ -1991,13 +2201,13 @@ diffuseColor.rgb*=(1.-.34*water+.12*pool)*(.93+grit*.14)*(1.-.19*(1.-smoothstep(
     return material;
   }
   const mats = {};
-  function asphalt(e) {
+  function* asphalt(e,progress) {
     let k = e.kind + (e.w >= 8 ? "wide" : "two");
     if (mats[k]) return mats[k];
-    let surf = surface(
+    let surf = yield* surface(
         "road",
         e.kind === "dirt" ? "#896449" : id === 5 ? "#737d86" : "#393b3d",
-        1,
+        1,progress,
       ),
       t = surf.map,
       x = t.image.getContext("2d");
@@ -2109,6 +2319,7 @@ diffuseColor.rgb*=(1.-.34*water+.12*pool)*(.93+grit*.14)*(1.-.19*(1.-smoothstep(
     }
   }
   for (let [i, e] of edges.entries()) {
+    yield .2+.18*i/edges.length;
     let ar = [],
       uv = [],
       ix = [],
@@ -2134,7 +2345,7 @@ diffuseColor.rgb*=(1.-.34*water+.12*pool)*(.93+grit*.14)*(1.-.19*(1.-smoothstep(
     geo.setIndex(ix);
     geo.setAttribute("uv2", geo.attributes.uv);
     geo.computeVertexNormals();
-    let road = mesh(geo, asphalt(e));
+    let road = mesh(geo, (yield* asphalt(e,.2+.18*i/edges.length)));
     road.receiveShadow = true;
     e.token = sample(e, e.length * 0.55, 1.8*laneHand());
     tokens.push(
@@ -2318,12 +2529,13 @@ diffuseColor.rgb*=(1.-.34*water+.12*pool)*(.93+grit*.14)*(1.-.19*(1.-smoothstep(
     let o = mesh(geo, urban ? paving : verge);
     o.receiveShadow = true;
   }
+  asphaltSurfaces.clear();
   let paving = std({ map: grain("#898780"), side: T.DoubleSide }),
     verge = std({
       map: grain(id === 5 ? "#ccd3d9" : id === 3 ? "#c89b69" : "#827566"),
       side: T.DoubleSide,
     });
-  for (let e of edges) for (let k of [-1, 1]) roadside(e, k);
+  for (const [ix,e] of edges.entries()){yield .38+.09*ix/edges.length; for(let k of [-1,1])roadside(e,k)}
 
   const junction = std({ map: grain("#393b3d"), roughness: 0.77 });
   for (let p of points) {
@@ -3183,11 +3395,13 @@ diffuseColor.rgb*=(1.-.34*water+.12*pool)*(.93+grit*.14)*(1.-.19*(1.-smoothstep(
     });
   }
 
+  yield .49;
   const flowTime={value:0};
   const animateCity=cityKit({put,box,cyl,cone,steel,white,wood,oxide,slate,concrete,panes,ochre,leaf,lamp,chalk,skyGlass,mesh,cord,cliff,fronds,precinct,reserve,windowMats,flowTime,hasClearance,grain,street,sway,facades});
+  yield .59;
   let roofGeo = new T.ConeGeometry(0.5, 1, 4),
     lots = [];
-  for (let e of edges)
+  for (let [ei,e] of edges.entries()){yield .59+.08*ei/edges.length;
     for (let s = 38; s < e.length - 30; s += id === 0 ? 29 : 39)
       for (let side of [-1, 1]) {
         let q = sample(e, s, side * (e.w + 19 + rand() * 12)),
@@ -3286,6 +3500,7 @@ diffuseColor.rgb*=(1.-.34*water+.12*pool)*(.93+grit*.14)*(1.-.19*(1.-smoothstep(
               put(white, x, y + j, z + d / 2, w * 0.85, 0.35, 2);
         }
       }
+  }
   let roughRock = new T.IcosahedronGeometry(0.57, 1);
   let roughPos = roughRock.attributes.position;
   for (let i = 0; i < roughPos.count; i++) {
@@ -3295,6 +3510,7 @@ diffuseColor.rgb*=(1.-.34*water+.12*pool)*(.93+grit*.14)*(1.-.19*(1.-smoothstep(
   }
   roughRock.computeVertexNormals();
   stone.map = concrete.map;
+  yield .68;
   for (
     let i = 0;
     i <
@@ -3303,6 +3519,7 @@ diffuseColor.rgb*=(1.-.34*water+.12*pool)*(.93+grit*.14)*(1.-.19*(1.-smoothstep(
     );
     i++
   ) {
+    if(i%196===0)yield .68+.11*i/9000;
     let e = edges[i % edges.length],
       q = sample(
         e,
@@ -3468,6 +3685,7 @@ diffuseColor.rgb*=(1.-.34*water+.12*pool)*(.93+grit*.14)*(1.-.19*(1.-smoothstep(
   }
   let diskShape = new T.CircleGeometry(0.5, 24);
   for (let e of edges) {
+    yield .80+.06*edges.indexOf(e)/edges.length;
     if (e.kind !== "dirt" && id !== 9) mileage(e, min(120, e.length * 0.39));
     if (![0, 7, 8].includes(id))
       for (let s = 25; s < e.length - 22; s += 2.5 + rand() * 6) {
@@ -3612,7 +3830,7 @@ diffuseColor.rgb*=(1.-.34*water+.12*pool)*(.93+grit*.14)*(1.-.19*(1.-smoothstep(
     );
   function landscape(t, p) {
     flowTime.value = t; animateCity();
-    streamTiles(p);
+    streamTiles(p,t);
     birds.visible = ![0, 7].includes(id) && weather < 2;
     birds.position.set(
       120 * cos(t * 0.046),
@@ -3622,33 +3840,92 @@ diffuseColor.rgb*=(1.-.34*water+.12*pool)*(.93+grit*.14)*(1.-.19*(1.-smoothstep(
     birds.rotation.y = -t * 0.046;
   }
 
-  for (let b of groups.values()) {
-    let o = new T.InstancedMesh(b.geo, b.mat, b.list.length);
-    b.list.forEach((m, i) => o.setMatrixAt(i, m));
-    o.castShadow = true;
-    o.receiveShadow = true;
-    S.add(o);
-    let bounds = new T.Box3();
-    for (let m of b.list) {
-      let c = V().setFromMatrixPosition(m),
-        r = V().setFromMatrixScale(m).length() * 0.8;
-      bounds.expandByPoint(c.clone().addScalar(r));
-      bounds.expandByPoint(c.subScalar(r));
+  let residentCount=0;const packedCells=Array.from(groups.values());
+  const geoMaterials=new Set(),regionTextures=new Set(),residentCells=new Set();
+  const pendingCells=[],boundsScratch=new T.Vector3();
+  for(const [ix,cell] of packedCells.entries()){
+    if(ix%8===0)yield .86+.047*ix/packedCells.length;
+    cell.parts=Array.from(cell.parts.values());
+    for(const part of cell.parts){
+      part.data=Float32Array.from(part.list);part.list=null;
+      geoMaterials.add(part.mat);geoMaterials.add(part.geo);
+      part.soft=part.geo===plotGeo||part.geo===foliage;
+      part.grass=part.geo===plotGeo;
+      for(let key in part.mat)if(part.mat[key]?.isTexture&&part.mat[key]!==cube.texture)regionTextures.add(part.mat[key]);
     }
-    batches.push({
-      x: b.x,
-      z: b.z,
-      geo: b.geo,
-      o,
-      bounds,
-      grass: b.geo === plotGeo,
-    });
+    cell.bounds.getSize(boundsScratch);cell.radius=boundsScratch.length()*.5;
   }
   groups.clear();
+  const uploadMatrix=new T.Matrix4();
+  function attachCell(c){
+    if(c.resident)return;
+    const parent=new T.Group();parent.matrixAutoUpdate=false;
+    for(let b of c.parts){
+      const a=b.data, count=a.length/12;
+      const o=new T.InstancedMesh(b.geo,b.mat,count);
+      o.frustumCulled=false;o.receiveShadow=true;o.matrixAutoUpdate=false;
+      for(let i=0,k=0;i<count;i++,k+=12){
+        uploadMatrix.set(a[k],a[k+3],a[k+6],a[k+9],a[k+1],a[k+4],a[k+7],a[k+10],a[k+2],a[k+5],a[k+8],a[k+11],0,0,0,1);
+        o.setMatrixAt(i,uploadMatrix);
+      }
+      b.o=o;parent.add(o);
+    }
+    c.node=parent;c.resident=true;residentCells.add(c);S.add(parent);
+  }
+  function detachCell(c){
+    S.remove(c.node);c.node=null;c.resident=false;
+    for(let b of c.parts){b.o.dispose?.();b.o=null}
+    residentCells.delete(c);
+  }
+  let sectorTime=-10,sectorX=1e8,sectorZ=1e8,lastRange=0;
+  function streamDistricts(p,t){
+    let radius=S.fog.far;
+    if(t-sectorTime>.16||abs(sectorX-p.x)+abs(sectorZ-p.z)>22||abs(radius-lastRange)>48){
+      sectorTime=t;sectorX=p.x;sectorZ=p.z;lastRange=radius;
+      pendingCells.length=0;
+      let px=p.x+cl((p.vx||0)*2,-190,190),pz=p.z+cl((p.vz||0)*2,-190,190);
+      for(const c of packedCells){
+        const d=dist2(c,p),predicted=(c.x-px)**2+(c.z-pz)**2;
+        c.distance=d;
+        if(c.resident&&d>(radius+610)**2)detachCell(c);
+        if(!c.resident&&min(predicted,d)<(radius+335)**2){
+          if(d<390**2)attachCell(c);
+          else{c.priority=d+predicted;pendingCells.push(c)}
+        }
+        if(c.resident)adjustCell(c,d,radius);
+      }
+      pendingCells.sort((a,b)=>b.priority-a.priority);
+    }
+    const cap=performance.now()+(mobileGPU?.8:1.5);
+    while(pendingCells.length){
+      const c=pendingCells.pop();attachCell(c);adjustCell(c,c.distance,radius);
+      if(performance.now()>=cap)break;
+    }
+  }
+  function adjustCell(c,d2,radius){
+    const d=max(0,sqrt(d2)-163),level=budget.load;
+    for(const b of c.parts){
+      let range=b.grass?[90,180,260,320][gfx.detail]*(level>=4?.7:1)
+        :b.geo===foliage?min(radius+120,1230*[.62,.85,1,1.38][gfx.detail]):radius+112;
+      const show=d<range&&!(d>360&&b.radius<.22)&&!(d>750&&b.radius<.67);
+      const o=b.o;
+      o.visible=show;o.castShadow=show&&d<108&&!b.grass;
+      if(b.soft){
+        let fraction=d<95?1:d>700?.5:d>300?.75:1;
+        if(level>=5&&d>130)fraction*=.79;
+        o.count=Math.max(1,Math.ceil(b.data.length/12*fraction));
+      }
+    }
+  }
+  // Surround the grid before control is handed to the driver.
+  for(let c of packedCells){
+    if(dist2(c,player)<435*435){attachCell(c);adjustCell(c,dist2(c,player),1100)}
+  }
   let playerCar = car(cars[save.car][8], save.car),
     trafficModels = [],
     lights = [];
   for (let i = 0; i < (mobileGPU ? 10 : 16); i++) {
+    if(!(i%3))yield .91+i*.003;
     let carAI = car(
       [0xa2a7ab, 0x244577, 0x8b261c, 0x252933, 0xe2ded2][i % 5],
       id === 7 ? 4 : i % 6,
@@ -3725,6 +4002,7 @@ diffuseColor.rgb*=(1.-.34*water+.12*pool)*(.93+grit*.14)*(1.-.19*(1.-smoothstep(
     consolidate(root);
     return root;
   }
+  yield .96;
   let buses = Array.from({ length: 3 }, () => commercial(true)),
     trucks = Array.from({ length: 4 }, () => commercial(false));
   function smallVehicle(k){
@@ -3740,36 +4018,78 @@ diffuseColor.rgb*=(1.-.34*water+.12*pool)*(.93+grit*.14)*(1.-.19*(1.-smoothstep(
       o.scale.set(j===4?.05:.14,.068,.036);root.blinkers.push(o);
     }
   }
-  function placeTraffic(p, dt) {
-    let nearest = (
-        page === "replay" && p.actors
-          ? p.actors
-          : [...traffic, ...(game?.rivals || [])]
-      )
-        .filter((a) => !a.done && dist(a, p) < [185, 290, 385, 470][gfx.detail])
-        .sort((a, b) => dist(a, p) - dist(b, p)),
-      used = [0,0,0,0,0],fleet=fleetSets;
-    for (let set of fleet) for (let v of set) v.visible = false;
-    for (let a of nearest) {
-      let j = a.kind || 0,
-        o = fleet[j][used[j]++];
-      if (!o) continue;
-      o.visible = true;
-      o.position.set(a.x, a.y + 0.105, a.z);
+  function spareCar(j){
+    const source=fleetSets[j][0];
+    if(!source)return;
+    const o=source.clone(),nodes=new Map();
+    function pair(x,y){nodes.set(x,y);for(let i=0;i<x.children.length;i++)pair(x.children[i],y.children[i])}
+    pair(source,o);
+    o.blinkers=source.blinkers.map(m=>nodes.get(m));
+    if(source.wheels){
+      o.wheels=source.wheels.map(m=>({w:nodes.get(m.w)}));
+      o.brakes=source.brakes.clone();
+      o.traverse(m=>{if(m.material===source.brakes)m.material=o.brakes});
+    }
+    o.visible=false;o.last=null;S.add(o);fleetSets[j].push(o);probeModels.push(o);
+  }
+  const trafficList=[],assignedSlots=new Set();
+  const occupants=new Map();
+  function placeTraffic(p,dt){
+    const ghost=page==="replay"&&p.actors;
+    const range=[205,305,400,490][gfx.detail],cutoff=min(S.fog.far+43,range);
+    trafficList.length=0;
+    const candidates=ghost?p.actors:trafficGrid.actors;
+    if(!ghost&&trafficGrid.actors.length===0&&game){
+      trafficGrid.rebuild(player,game);
+    }
+    assignedSlots.clear();
+    for(const a of candidates){
+      if(a===player||a.done||a.sleeping)continue;
+      const d=dist2(p,a);
+      if(d>cutoff*cutoff)continue;
+      a.visualDistance=d;
+      trafficList.push(a);
+    }
+    trafficList.sort((a,b)=>a.visualDistance-b.visualDistance);
+    const counts=[0,0,0,0,0];
+    for(let a of trafficList){
+      let j=a.kind||0;
+      if(counts[j]===fleetSets[j].length&&a.visualDistance<125**2)spareCar(j);
+      if(counts[j]++>=fleetSets[j].length)continue;
+      const key=ghost?a.actor:a;
+      assignedSlots.add(key);
+    }
+    for(let [k,o] of occupants)if(!assignedSlots.has(k)){o.visible=false;o.last=null;occupants.delete(k)}
+    for(let list of fleetSets)for(let o of list)if(!o.last)o.visible=false;
+    for(let a of trafficList){
+      const id=ghost?a.actor:a;
+      if(!assignedSlots.has(id))continue;
+      const j=a.kind||0;
+      let o=occupants.get(id);
+      if(!o){
+        o=fleetSets[j].find(m=>!m.visible);
+        if(!o)continue;
+        occupants.set(id,o);
+      }
+      o.visible=true;
+      const k=!ghost&&a.cadence>1/120?cl(((a.pending||0)+accumulator)/a.cadence):1;
+      if(k<1&&a.prevX!=null)o.position.set(mix(a.prevX,a.x,k),mix(a.prevY,a.y,k)+.105,mix(a.prevZ,a.z,k));
+      else o.position.set(a.x,a.y+.105,a.z);
       let direction = a.ang + (a.dir < 0 ? PI : 0)+(a.skew||0),
         delta = direction - o.rotation.y;
       o.rotation.y =
-        o.last === a
-          ? o.rotation.y + atan2(sin(delta), cos(delta)) * cl(dt * 9)
+        o.last===id
+          ? o.rotation.y + atan2(sin(delta), cos(delta)) * -Math.expm1(-dt*12)
           : direction;
-      o.last = a;
+      o.last = id;
       o.rotation.z=a.kind===4?cl((a.indicator||0)*.16,-.21,.21):0;
       o.blinkers.forEach((b,j)=>b.visible=!!a.indicator&&(j===0?1:-1)===a.indicator&&sin(clock*10)>0);
-      if (o.wheels) {
+      if(o.wheels&&a.visualDistance<180**2) {
         o.wheels.forEach((w) => (w.w.rotation.x += dt * a.v * 2.28));
-        o.brakes.emissiveIntensity = a.braking ? 4 : 0.84;
+        o.brakes.emissiveIntensity = approach(o.brakes.emissiveIntensity,a.braking?4:.84,19,dt);
       }
     }
+    budget.visible=occupants.size;
   }
   let patrol = car(0x172435, 2, true),
     flashers = [];
@@ -3799,6 +4119,7 @@ diffuseColor.rgb*=(1.-.34*water+.12*pool)*(.93+grit*.14)*(1.-.19*(1.-smoothstep(
   );
   smokeFX.frustumCulled = false;
   S.add(smokeFX);
+  let cloudClock=0,smokeLive=0;
   function environmentFrame(g, p, dt, t, wet) {
     let cop = page === "replay" ? p.police : g?.police;
     patrol.visible = !!cop;
@@ -3811,23 +4132,30 @@ diffuseColor.rgb*=(1.-.34*water+.12*pool)*(.93+grit*.14)*(1.-.19*(1.-smoothstep(
       smokeFX.visible = false;
       return;
     }
-    smokeFX.visible = true;
+    smokeFX.visible=smokeLive>0;
     let dust = !p.road || p.surface === "Gravel" || p.surface === "Sand",
       smoking = p.engine < 34 || p.temperature>118;
     smokeFX.material.color.set(
       smoking ? 0x44474a : wet ? 0xc9e7f6 : dust ? 0xd2ac7c : 0xdddddd,
     );
-    if ((abs(p.v) > 8 && (p.slip || wet || dust)) || smoking) {
+    const tail=abs(p.v)<6&&p.throttle>.5&&p.surface!=="Ice";
+    const producing=(abs(p.v)>8&&(p.slip||wet||dust))||smoking||tail;
+    cloudClock+=dt;
+    if(producing&&cloudClock>=((smoking?.045:tail?.11:.025)*(1+budget.load*.14))){
+      cloudClock=0;smokeFX.visible=true;smokeLive=.84;
       for (let side of [-1, 1]) {
         let n = headParticle++ % 72,
           k = n * 3;
         smokeAge[n] = 0.8;
-        smokePos[k] = p.x - sin(p.yaw) * 1.9 + side * cos(p.yaw) * 0.86;
+        smokePos[k] = p.x - sin(p.yaw) * (tail?2.45:1.9) + side * cos(p.yaw) * 0.86;
         smokePos[k + 1] = p.y + 0.28;
-        smokePos[k + 2] = p.z - cos(p.yaw) * 1.9 - side * sin(p.yaw) * 0.86;
+        smokePos[k + 2] = p.z - cos(p.yaw) * (tail?2.45:1.9) - side * sin(p.yaw) * 0.86;
       }
     }
+    if(smokeLive<=0)return;
+    smokeLive-=dt;
     for (let i = 0; i < 72; i++) {
+      if(smokeAge[i]<=0)continue;
       smokeAge[i] -= dt;
       smokePos[i * 3 + 1] =
         smokeAge[i] > 0
@@ -3851,22 +4179,31 @@ diffuseColor.rgb*=(1.-.34*water+.12*pool)*(.93+grit*.14)*(1.-.19*(1.-smoothstep(
       opacity: 0.8,
     }),
   );
+  const weatherMotion={value:0},weatherWind={value:0};
+  rain.material.onBeforeCompile=shader=>{
+    shader.uniforms.uFall=weatherMotion;shader.uniforms.uDrift=weatherWind;
+    shader.vertexShader="uniform float uFall,uDrift;\n"+shader.vertexShader.replace("#include <begin_vertex>",
+      "#include <begin_vertex>\ntransformed.y=mod(position.y-uFall+30.,60.)-30.;transformed.x=mod(position.x+uDrift+30.,60.)-30.;");
+  };
+  rain.frustumCulled=false;
   S.add(rain);
   let debris = Array.from({ length: 24 }, () => mesh(box, gold, 0, -500));
+  for(const o of debris){o.visible=false;o.impulse=V()}
   const flake=std({color:0x292e35,metalness:.43,roughness:.4});
   const glitter=new T.MeshBasicMaterial({color:0xccecf4,transparent:true,opacity:.72});
   function sparks(p) {
-    const amount=cl((p.dv||0)/23),count=Math.ceil(3+amount*(debris.length-3));
+    const amount=cl((p.dv||0)/23),count=Math.ceil(3+amount*(debris.length-3)*(1-budget.load*.069));
     for(let j=0;j<count;j++){
       const o=debris[j],chip=j%4===0,glass=p.d>23&&j%4===1;
       o.visible=true;o.material=chip||p.kind==="Tree"?flake:glass?glitter:gold;
       o.position.set(p.x,p.y+.44+rand()*.46,p.z);
       o.scale.set(chip?.092:.019,chip?.054:.016,chip?.124:.055+amount*.16);
       const velocity=1+amount*9;
-      o.vel=V((rand()-.5+p.nx*.53)*velocity+p.vx*.16,rand()*velocity*.76,(rand()-.5+p.nz*.53)*velocity+p.vz*.16);
+      o.vel=o.impulse.set((rand()-.5+p.nx*.53)*velocity+p.vx*.16,rand()*velocity*.76,(rand()-.5+p.nz*.53)*velocity+p.vz*.16);
       o.life=.17+rand()*.49+amount*.3;
     }
   }
+  yield .985;
   let shellGeo = playerCar.children[0].geometry,
     bodyPos = shellGeo.attributes.position,
     original = bodyPos.array.slice(),
@@ -3883,6 +4220,7 @@ diffuseColor.rgb*=(1.-.34*water+.12*pool)*(.93+grit*.14)*(1.-.19*(1.-smoothstep(
         img: { value: targetRT.texture },
         depthTex: { value: targetRT.depthTexture },
         px: { value: new T.Vector2() },
+        aa:{value:0},
         roadShine: {value:0},
       projectionScale:{value:new T.Vector2()},
       ao: { value: 0 },
@@ -3898,7 +4236,7 @@ vec3 sampleVS(vec2 q){float z=depth(q);return vec3((q*2.-1.)*projectionScale*z,-
 vec3 wetMirror(vec2 q,vec3 c,float d){
   if(roadShine<.01||d<2.||d>91.||q.y>.56)return c;
   vec3 pos=sampleVS(q),vx=sampleVS(q+vec2(px.x,0.))-pos,vy=sampleVS(q+vec2(0.,px.y))-pos;
-  vec3 norm=normalize(cross(vx,vy));
+  vec3 norm=cross(vx,vy);norm/=max(length(norm),.00000001);
   if(norm.y<.82)return c;
   vec3 ray=reflect(normalize(pos),norm);float k=.35;
   vec2 point=q;
@@ -3921,7 +4259,17 @@ vec3 wetMirror(vec2 q,vec3 c,float d){
   return c;
 }
 void main(){vec2 q=coord;float d=depth(q);vec3 c=texture2D(img,q).rgb;float oc=0.;float blur=cin*smoothstep(14.,65.,d);vec3 glow=c;
-for(int i=0;i<8;i++){float a=float(i)*.785398;vec2 dir=vec2(cos(a),sin(a));float diff=d-depth(q+dir*px*clamp(48./d,1.5,13.));oc+=smoothstep(.05,.38,diff)*(1.-smoothstep(.45,2.5,diff));glow+=texture2D(img,q+dir*px*blur*2.5+(q-.5)*speed*float(i)*.00095).rgb;}
+if(ao>.001||blur>.001||speed>.001){
+ for(int i=0;i<8;i++){
+   float a=float(i)*.785398;vec2 dir=vec2(cos(a),sin(a));
+   if(ao>.001&&(ao>.5||mod(float(i),2.)<.5)){
+     float diff=d-depth(q+dir*px*clamp(48./d,1.5,13.));
+     oc+=smoothstep(.05,.38,diff)*(1.-smoothstep(.45,2.5,diff));
+   }
+   if(blur>.001||speed>.001)glow+=texture2D(img,q+dir*px*blur*2.5+(q-.5)*speed*float(i)*.00095).rgb;
+ }
+ if(ao<=.5)oc*=2.;
+}
 c=mix(c,glow/9.,clamp(blur+speed,0.,1.));if(aa>0.){
 vec3 l=texture2D(img,q-vec2(px.x,0.)).rgb,r=texture2D(img,q+vec2(px.x,0.)).rgb;
 vec3 u=texture2D(img,q+vec2(0.,px.y)).rgb,b=texture2D(img,q-vec2(0.,px.y)).rgb;
@@ -3934,28 +4282,32 @@ c=mix(c,vec3(dot(c,vec3(.2126,.7152,.0722))),.043);c=pow(max(c,vec3(0.)),vec3(.4
       depthTest: false,
       depthWrite: false,
     });
-  screenMat.uniforms.aa = { value: 0 };
   let screenQuad = new T.Mesh(new T.PlaneGeometry(2, 2), screenMat);
   screenScene.add(screenQuad);
+  const supportDepth=R.capabilities.isWebGL2||R.extensions.has("WEBGL_depth_texture");
   function present(p, cin) {
-    if (!gfx.ao && !gfx.post && !gfx.aa) {
+    const pressure=cin?0:budget.load;
+    const ao=max(0,gfx.ao-(pressure>=2?2:pressure>=1?1:0));
+    const aa=max(0,gfx.aa-(pressure>=5?2:0));
+    const post=max(0,gfx.post-(pressure>=3?2:pressure>=1?1:0));
+    if (!supportDepth||(!ao&&!post&&!aa)){
       R.render(S, cam);
       return;
     }
     let w = R.domElement.width,
       h = R.domElement.height;
-    targetRT.setSize(w, h);
+    if(targetRT.width!==w||targetRT.height!==h)targetRT.setSize(w,h);
     let u = screenMat.uniforms;
     u.px.value.set(1 / w, 1 / h);
-    u.roadShine.value=gfx.reflect>=2 && gfx.post>=2 && R.capabilities.isWebGL2?skyState.water*(gfx.reflect===3?1:.62):0;
+    u.roadShine.value=pressure===0&&gfx.reflect>=2 && post>=2 && R.capabilities.isWebGL2?skyState.water*(gfx.reflect===3?1:.62):0;
     let tan=Math.tan(cam.fov*PI/360);u.projectionScale.value.set(tan*cam.aspect,tan);
-    u.aa.value = gfx.aa / 3;
-    u.ao.value = gfx.ao * 0.48;
-    u.halo.value = save.pro.bloom ? gfx.post * 0.4 : 0;
+    u.aa.value = aa / 3;
+    u.ao.value = ao * 0.48;
+    u.halo.value = save.pro.bloom&&pressure<1 ? post * 0.4 : 0;
     u.cin.value =
       cin && save.pro.dof ? (page === "photo" ? lens.dof : gfx.post * 0.31) : 0;
     u.speed.value =
-      cin || !save.pro.blur ? 0 : cl((abs(p.v) - 30) / 43) * gfx.post * 0.32;
+      cin||pressure>0||deviceBudget.reduced.matches|| !save.pro.blur ? 0 : cl((abs(p.v) - 30) / 43) * post * 0.32;
     R.setRenderTarget(targetRT);
     R.render(S, cam);
     R.setRenderTarget(null);
@@ -4221,9 +4573,11 @@ c=mix(c,vec3(dot(c,vec3(.2126,.7152,.0722))),.043);c=pow(max(c,vec3(0.)),vec3(.4
   }
 
   let thumbScene, thumbCamera;
+  let nextThumb=0;
   function thumbnails() {
     let el = ui.querySelector("canvas[data-preview]:not([data-drawn])");
     if (!el) return;
+    nextThumb=performance.now()*.001+(mobileGPU?.12:.055);
     let i = Number(el.dataset.preview),
       c = save.paint[i] || cars[i][8],
       cache = carFrames.get(i),
@@ -4273,10 +4627,13 @@ c=mix(c,vec3(dot(c,vec3(.2126,.7152,.0722))),.043);c=pow(max(c,vec3(0.)),vec3(.4
     thumbScene.remove(model);
     model.traverse((o) => {
       if (o.geometry && o.geometry !== box) o.geometry.dispose();
-      o.material?.dispose();
+      if(o.material?.map&&o.material.map!==dot)o.material.map.dispose();o.material?.dispose();
     });
   }
 
+  const studioRotation=new T.Quaternion(),studioWish=new T.Quaternion();
+  let studioReveal=0;
+  let showroomShadow=-1;
   function renderStudio(t, dt, g) {
     if (!room) makeRoom();
     let showroom = page === "home";
@@ -4295,12 +4652,13 @@ c=mix(c,vec3(dot(c,vec3(.2126,.7152,.0722))),.043);c=pow(max(c,vec3(0.)),vec3(.4
     g.position.set(0, 0.012, 0);
     g.rotation.set(0, 0, 0);
     g.visible = true;
-    g.traverse((o) => {
+    if(reflectionOf!==g||!roomReady)g.traverse((o) => {
       if (o.material?.envMap) o.material.envMap = studioCube.texture;
     });
     g.glow.forEach((o) => (o.visible = previewLamp));
     if (reflectionOf !== g) {
-      if (mirrorCar) room.remove(mirrorCar);
+      studioReveal=deviceBudget.reduced.matches?0:1;
+      if(mirrorCar)room.remove(mirrorCar);
       mirrorCar = g.clone();
       room.add(mirrorCar);
       reflectionOf = g;
@@ -4309,10 +4667,12 @@ c=mix(c,vec3(dot(c,vec3(.2126,.7152,.0722))),.043);c=pow(max(c,vec3(0.)),vec3(.4
     mirrorCar.scale.y = -1;
     mirrorCar.position.y = -0.014;
     g.children.forEach((o, i) => (mirrorCar.children[i].visible = o.visible));
+    for(let h of g.hingeList)mirrorCar.children[h.slot].quaternion.copy(h.joint.quaternion);
+    if(!showroom&&autoSpin)spin+=.17*dt;
     let home = page === "home",
       ang = home
         ? 0.86 + sin(t * 0.18) * 0.26
-        : spin + (autoSpin ? t * 0.17 : 0),
+        : spin,
       zoom = home ? 7.56 : distanceCam,
       eye = V(sin(ang) * zoom, home ? 1.55 : liftCam, cos(ang) * zoom),
       look = V(0, 0.74, 0);
@@ -4327,12 +4687,20 @@ c=mix(c,vec3(dot(c,vec3(.2126,.7152,.0722))),.043);c=pow(max(c,vec3(0.)),vec3(.4
     let w = innerWidth,
       h = innerHeight;
     studioCam.aspect = w / h;
+    if(studioReveal>0&&inspect!=="inside"){
+      eye.multiplyScalar(1+.092*studioReveal);
+      eye.y+=studioReveal*.29;
+      studioReveal=max(0,studioReveal-dt*1.62);
+    }
     studioCam.fov =
       inspect === "inside" && !home
         ? 74
         : cl(35 * max(1, (1.31 * h) / w), 35, 92);
-    studioCam.position.lerp(eye, roomReady ? 1 - Math.exp(-dt * 9) : 1);
-    studioCam.lookAt(look);
+    if(roomReady){
+      studioCam.position.lerp(eye,1-Math.exp(-dt*10));
+      studioRotation.copy(studioCam.quaternion);studioCam.lookAt(look);studioWish.copy(studioCam.quaternion);
+      studioCam.quaternion.copy(studioRotation).slerp(studioWish,1-Math.exp(-dt*19));
+    }else{studioCam.position.copy(eye);studioCam.lookAt(look)}
     studioCam.setViewOffset(
       w,
       h,
@@ -4344,8 +4712,13 @@ c=mix(c,vec3(dot(c,vec3(.2126,.7152,.0722))),.043);c=pow(max(c,vec3(0.)),vec3(.4
     studioCam.updateProjectionMatrix();
     roomReady = true;
     R.toneMappingExposure = previewLamp ? 0.91 : 0.83;
-    if (!home) thumbnails();
-    R.render(room, studioCam);
+    if(!home&&t>nextThumb) thumbnails();
+    let previousAuto=R.shadowMap.autoUpdate;
+    R.shadowMap.autoUpdate=false;
+    if(t>showroomShadow||studioReveal>.01||displayPanels.hood||displayPanels.doors){
+      R.shadowMap.needsUpdate=true;showroomShadow=t+.21;
+    }
+    try{R.render(room,studioCam)}finally{R.shadowMap.autoUpdate=previousAuto}
   }
 
   let cabScene,
@@ -4536,11 +4909,11 @@ c=mix(c,vec3(dot(c,vec3(.2126,.7152,.0722))),.043);c=pow(max(c,vec3(0.)),vec3(.4
     if (!cabScene) cabin();
     let w = innerWidth / innerHeight;
     cabCam.aspect = w;
-    cabCam.fov = (w<1?83:60)+(camera===8?-8:0);cabCam.position.y=camera===8?-.052:0;
+    cabCam.fov = (w<1?83:60)+(camera===8?-8:0);cabCam.position.y=(camera===8?-.052:0)+cl((p.heave||0)*.26,-.035,.035)-shiftLoad(p)*.005;
     cabCam.updateProjectionMatrix();
     driverWheel.rotation.z = -p.steer * 1.76;
     sideGauge.rotation.z = 3.97 - cl(abs(p.v) / 100) * 4.8;
-    clockNeedle.rotation.z = 3.97 - cl(p.rpm / 9000) * 4.8;
+    clockNeedle.rotation.z = 3.97 - cl(p.rpm/(p.spec?.rpm||9000)) * 4.8;
     cabScene.children[0].intensity = headlights() ? 0.37 : 0.89;
     cabScene.children[1].intensity = headlights() ? 0.46 : 1.16;
     if (t - lastDial > 0.054) {
@@ -4615,6 +4988,8 @@ c=mix(c,vec3(dot(c,vec3(.2126,.7152,.0722))),.043);c=pow(max(c,vec3(0.)),vec3(.4
   function marks(p, g) {
     if (g !== prevSession) {
       prevSession = g;
+      smokeAge.fill(0);smokePos.fill(-900);smokeLive=0;headParticle=0;
+      for(const bit of debris){bit.visible=false;bit.vel=null}
       skidData.fill(-500);
       skidPrev = null;
       skidG.attributes.position.needsUpdate = true;
@@ -4695,18 +5070,16 @@ c=mix(c,vec3(dot(c,vec3(.2126,.7152,.0722))),.043);c=pow(max(c,vec3(0.)),vec3(.4
         camera.matrixWorldInverse,
       ),
     );
-    for (let b of batches)
-      b.o.visible =
-        b.active &&
-        frustum.intersectsBox(b.bounds) &&
-        (!limit || hypot(player.x - b.x, player.z - b.z) < 480);
+    for(let c of residentCells){
+      c.node.visible=(!limit||c.distance<570*570)&&frustum.intersectsBox(c.bounds);
+    }
   }
   function rear(p, f, g, t) {
     let div = $("rearGlass");
     if (!div || !div.offsetWidth) return;
     let rect = div.getBoundingClientRect();
     if (t > mirrorTick) {
-      mirrorTick = t + 0.062;
+      mirrorTick = t + (budget.load>1?.1:.062);
       mCam.position.set(p.x - f.x * 2.4, p.y + 1.64, p.z - f.z * 2.4);
       let target = mCam.position.clone().addScaledVector(f, -26);
       target.y -= 1.2;
@@ -4735,6 +5108,90 @@ c=mix(c,vec3(dot(c,vec3(.2126,.7152,.0722))),.043);c=pow(max(c,vec3(0.)),vec3(.4
     R.setViewport(0, 0, innerWidth, innerHeight);
   }
 
+  let face=-1,probeReader=cube,probeWriter=null,shadowAt=-1,shadowBand=-1,streetTick=-1;
+  const probeMats=[],probeModels=[...trafficModels,...trucks,...buses,...autos,...bikes,patrol];
+  function refreshProbe(p,t,g,base,cock,hood){
+    if(!gfx.reflect)return;
+    if(face<0){
+      const gap=[Infinity,12,6,3][gfx.reflect]*(budget.load>=2?2:1);
+      if(!fresh&&lastLight===weather+time*10&&t-lastCapture<gap)return;
+      lastLight=weather+time*10;lastCapture=t;face=0;
+      if(!probeWriter){
+        probeWriter=new T.WebGLCubeRenderTarget(cube.width,{
+          type:cube.texture.type,generateMipmaps:true,minFilter:T.LinearMipmapLinearFilter
+        });
+        for(let o of probeModels)o.traverse(m=>{if(m.material?.envMap===cube.texture)probeMats.push(m.material)});
+        probeMats.push(...Object.values(mats),ocean.material);
+      }
+      capture.position.copy(base);capture.position.y+=2;capture.updateMatrixWorld(true);
+    }
+    const previous=R.getRenderTarget(),shadow=R.shadowMap.autoUpdate,tone=R.toneMapping;
+    const needShadow=R.shadowMap.needsUpdate;
+    R.shadowMap.autoUpdate=R.shadowMap.needsUpdate=false;
+    const q=capture.children[face];g.visible=false;
+    for(const o of probeModels){o.wasVisible=o.visible;o.visible=false}
+    dome.position.copy(capture.position);
+    const restoreTiles=[];
+    try{
+      cull(q,true);
+      for(const b of terrainTiles)if(b.o.visible&&dist2(b,p)>470*470){restoreTiles.push(b);b.o.visible=false}
+      R.toneMapping=T.NoToneMapping;
+      probeWriter.texture.generateMipmaps=face===5;
+      R.setRenderTarget(probeWriter,face);R.render(S,q);
+    }finally{
+      R.setRenderTarget(previous);R.toneMapping=tone;
+      R.shadowMap.autoUpdate=shadow;R.shadowMap.needsUpdate=needShadow;
+      dome.position.copy(cam.position);g.visible=!cock&&!hood;
+      for(const o of probeModels)o.visible=o.wasVisible;
+      for(let b of restoreTiles)b.o.visible=true;
+    }
+    if(++face===6){
+      face=-1;
+      const old=probeReader;probeReader=probeWriter;probeWriter=old;
+      for(let mat of probeMats)mat.envMap=probeReader.texture;
+      g.traverse(o=>{if(o.material?.envMap)o.material.envMap=probeReader.texture});
+    }
+  }
+  function setShadowBudget(t,p){
+    const band=max(gfx.shadow?1:0,gfx.shadow-(budget.load>=5?1:0));
+    if(band!==shadowBand){
+      shadowBand=band;
+      let pixels=[512,1024,2048,3072][band];
+      if(mobileGPU&&budget.load>=4)pixels=min(pixels,768);
+      if(sun.shadow.mapSize.x!==pixels){
+        sun.shadow.map?.dispose();sun.shadow.map=null;sun.shadow.mapSize.setScalar(pixels)
+      }
+      let span=[34,46,61,71][band],c=sun.shadow.camera;
+      c.left=c.bottom=-span;c.right=c.top=span;c.updateProjectionMatrix();shadowAt=-1;
+    }
+    R.shadowMap.autoUpdate=false;
+    const rate=budget.load>3?18:mobileGPU||budget.load>0?30:60;
+    if(t>=shadowAt||fresh||p.hit>.1){
+      R.shadowMap.needsUpdate=true;
+      shadowAt=t+1/rate-.001;
+    }
+  }
+  const followRig={initialized:false,prev:V(),pos:V(),velocity:V(),offset:V(),aim:V(),rotation:new T.Quaternion(),desired:new T.Quaternion()};
+  function dampRig(p,base,dest,aim,dt,fixed,hard){
+    const rig=followRig,cut=hard||!rig.initialized||base.distanceToSquared(rig.prev)>24*24;
+    rig.snap=cut||fixed;
+    if(fixed||cut){
+      rig.pos.copy(dest).sub(base);rig.aim.copy(aim).sub(base);rig.velocity.set(0,0,0);
+      rig.initialized=true;
+    }else{
+      const freq=cl(17*save.follow,8,40),decay=Math.exp(-freq*dt);
+      const target=rig.offset.copy(dest).sub(base);
+      for(let axis of ["x","y","z"]){
+        const delta=rig.pos[axis]-target[axis],step=(rig.velocity[axis]+freq*delta)*dt;
+        rig.pos[axis]=target[axis]+(delta+step)*decay;
+        rig.velocity[axis]=(rig.velocity[axis]-freq*step)*decay;
+      }
+      rig.aim.lerp(rig.offset.copy(aim).sub(base),-Math.expm1(-dt*23));
+    }
+    cam.position.copy(base).add(rig.pos);aim.copy(base).add(rig.aim);rig.prev.copy(base);
+  }
+  let phaseOfSignals=-1;
+  const mistWish=new T.Color();
   function frame(t, dt, snapshot = player) {
     ocean.material.map.offset.set(t * 0.019, t * 0.007);
     ocean.material.normalMap.offset.set(-t * 0.014, t * 0.022);
@@ -4756,21 +5213,9 @@ c=mix(c,vec3(dot(c,vec3(.2126,.7152,.0722))),.043);c=pow(max(c,vec3(0.)),vec3(.4
     u.night.value = night;
     u.cloud.value = cl(skyState.cloud + (id === 2 ? 0.13 : 0));
     u.fg.value = obscure * 0.69;
-    S.fog.color.set(
-      night > 0.5
-        ? 0x14213a
-        : skyState.dust > 0.3
-          ? 0xc5986d
-          : wet
-            ? 0x96a5ad
-            : sin(a) < 0.3
-              ? id === 2
-                ? 0xf4c6bf
-                : 0xf7c792
-              : id === 6
-                ? 0xabdeee
-                : 0xb6c5d5,
-    );
+    const tone = night>.5?0x14213a:skyState.dust>.3?0xc5986d:wet?0x96a5ad:sin(a)<.3?(id===2?0xf4c6bf:0xf7c792):id===6?0xabdeee:0xb6c5d5;
+    mistWish.set(tone);
+    S.fog.color.lerp(mistWish,fresh?1:-Math.expm1(-dt*1.3));
     S.fog.near = 80 - 62 * obscure;
     S.fog.far = max(
       240,
@@ -4781,14 +5226,14 @@ c=mix(c,vec3(dot(c,vec3(.2126,.7152,.0722))),.043);c=pow(max(c,vec3(0.)),vec3(.4
         130 * skyState.storm,
     );
     u.haze.value.copy(S.fog.color);
-    S.fog.color.copy(u.haze.value);
+    
     sun.position.set(p.x + cos(a) * 114, p.y + max(29, sin(a) * 135), p.z - 45);
     sun.target.position.set(p.x, p.y, p.z);
     sun.intensity =
       (1 - night) * 2.09 * (1 - 0.57 * skyWet - 0.29 * obscure) +
       0.16 +
       skyState.flash * 2;
-    sun.color.set(sin(a) < 0.35 ? 0xffb382 : 0xfff2db);
+    sun.color.set(0xffb382).lerp(mistWish.set(0xfff2db),smoothBand((sin(a)-.16)/.34));
     ambient.intensity = 0.76 - night * 0.32 + 0.62 * skyState.flash;
     windowMats.forEach((m) => (m.emissiveIntensity = night * 1.15));
     roadWeather.water.value = skyWet;
@@ -4798,14 +5243,14 @@ c=mix(c,vec3(dot(c,vec3(.2126,.7152,.0722))),.043);c=pow(max(c,vec3(0.)),vec3(.4
       m.metalness = 0.04 + 0.25 * skyWet;
       if (m.color) m.color.setScalar(1 + skyState.ice * 0.32);
     });
-    signals.forEach(({ light, end, e }) =>
+    if(Math.floor(clock/9)!==phaseOfSignals){phaseOfSignals=Math.floor(clock/9);signals.forEach(({ light, end, e }) =>
       light.material.color.set(red(end, e) ? 0xff2010 : 0x13ff80),
-    );
-    let detail = [0.58, 0.8, 1, 1.3][gfx.detail];
+    );}
+    
     R.toneMappingExposure = mix(
       R.toneMappingExposure,
       0.78 + night * 0.58 + (wet ? 0.11 : 0),
-      cl(dt * 2),
+      -Math.expm1(-dt*2),
     );
     let focus = V(p.x, p.y, p.z);
     const under=near(p.x,p.z);
@@ -4813,36 +5258,30 @@ c=mix(c,vec3(dot(c,vec3(.2126,.7152,.0722))),.043);c=pow(max(c,vec3(0.)),vec3(.4
       ambient.intensity*=.55;
       R.toneMappingExposure=mix(R.toneMappingExposure,1.67,cl(dt*4));
     }
-    if (night > 0.02)
-      street.sort(
-        (a, b) => a.distanceToSquared(focus) - b.distanceToSquared(focus),
-      );
+    if(night>.02&&t>streetTick){
+      streetTick=t+.24;
+      for(let k=0;k<pools.length&&k<street.length;k++){
+        let best=k;
+        for(let j=k+1;j<street.length;j++)if(street[j].distanceToSquared(focus)<street[best].distanceToSquared(focus))best=j;
+        if(best!==k)[street[k],street[best]]=[street[best],street[k]];
+      }
+    }
     pools.forEach((l, i) => {
       if (street[i]) l.position.copy(street[i]);
-      l.intensity = night * 3.8 * (0.55 + 0.45 * save.pro.light);
+      l.intensity=approach(l.intensity,night*3.8*(.55+.45*save.pro.light),6,dt);
     });
     S.fog.far *= [0.52, 0.8, 1, 1.6][gfx.range];
-    for (let b of batches) {
-      let d = hypot(b.x - p.x, b.z - p.z);
-      b.o.visible = b.active =
-        (!b.grass || d < [90, 180, 260, 320][gfx.detail]) &&
-        d < min(S.fog.far + 620, (b.geo === foliage ? 1230 : 1810) * detail);
-      b.o.castShadow = d < 310;
-    }
     let inRoom = showroomPages.includes(page),
       model = page === "showroom" ? preview : save.car;
     let g = playerCar;
-    if (lastDamage !== p.damage) {
-      lastDamage = p.damage;
-      crumpleModel(g,p);
-    }
     if (lastCar !== model) {
-      g.removeFromParent ? g.removeFromParent() : g.parent.remove(g);
+      g.parent?.remove(g);
       g.traverse((o) => {
-        if (o.geometry !== box && !o.isSprite) o.geometry?.dispose();
+        if(o.isInstancedMesh)o.dispose?.();if(o.geometry&&o.geometry!==box&&o.geometry!==cyl&&!o.isSprite) o.geometry?.dispose();
         if (o.material) {
           if (o.material.map && o.material.map !== dot)
             o.material.map.dispose();
+          for(const prop of ["roughnessMap","normalMap","alphaMap","aoMap","metalnessMap"])o.material[prop]?.dispose();
           if (o.material !== oxide) o.material.dispose();
         }
       });
@@ -4851,8 +5290,9 @@ c=mix(c,vec3(dot(c,vec3(.2126,.7152,.0722))),.043);c=pow(max(c,vec3(0.)),vec3(.4
       shellGeo = g.children[0].geometry;
       bodyPos = shellGeo.attributes.position;
       original = bodyPos.array.slice();
-      lastDamage = -1;
+      lastDamage=-1;
     }
+    if(lastDamage!==p.damage){crumpleModel(g,p);lastDamage=p.damage}
     g.scale.set(
       1,
       1,
@@ -4867,16 +5307,12 @@ c=mix(c,vec3(dot(c,vec3(.2126,.7152,.0722))),.043);c=pow(max(c,vec3(0.)),vec3(.4
           : style(model).ride === 2
             ? 0.055
             : 0) +
-        (p.road
-          ? near(p.x, p.z).e
-            ? edges.indexOf(near(p.x, p.z).e) * 0.003
-            : 0
-          : 0) +
+        (p.road&&under.e?under.e.ordinal*.003:0)+
         (p.heave || 0),
       p.z,
     );
     g.rotation.set(
-      p.pitch,
+      p.pitch+.006*shiftLoad(p),
       p.yaw,
       p.roll + (page === "end" && p.damage > 90 && !p.rollover ? 0.165 : 0),
       "YXZ",
@@ -4885,37 +5321,42 @@ c=mix(c,vec3(dot(c,vec3(.2126,.7152,.0722))),.043);c=pow(max(c,vec3(0.)),vec3(.4
       .set(save.paint[model] || cars[model][8])
       .convertSRGBToLinear()
       .multiplyScalar(1 - p.damage * 0.005);
-    g.brakes.emissiveIntensity = p.brake ? 4 : 1;
+    g.brakes.emissiveIntensity=approach(g.brakes.emissiveIntensity,p.brake?4:1,28,dt);
     g.glow.forEach((o) => (o.visible = headlights() || p.brake));
-    g.wheels.forEach(({ w, steering, z }) => {
-      steering.position.y = cl(
-        0.438 -
-          (p.heave || 0) +
-          (p.contact?.[(z > 0 ? 0 : 2) + (steering.position.x > 0 ? 1 : 0)]
-            ?.y || 0) *
-            0.57,
-        0.335,
-        0.532,
-      );
-      if (drive || page === "replay" || page==="end") w.rotation.x = p.wheelArc || 0;
-      const bend=p.corners?.[(z>0?0:2)+(steering.position.x>0?1:0)]||0;
+    g.wheels.forEach(({w,steering,z,rotor})=>{
+      const j=(z>0?0:2)+(steering.position.x>0?1:0),
+        bend=p.corners?.[j]||0,corner=p.contact?.[j];
+      const offset=p["strut"+j]??corner?.y??0;
+      const contactZ=z*vehicleScale(model);
+      const lift=(p.roll||0)*steering.position.x-(p.pitch||0)*contactZ;
+      const travel=.438-(p.heave||0)+offset*.62-cl(lift*.34,-.046,.046)-bend*.035;
+      steering.position.y=cl(inRoom?.438:travel,.319,.534);
+      if(drive||page==="replay"||page==="end"){
+        w.rotation.x=page==="end"?p.wheelArc||0:(p["phase"+j]??p.wheelArc??0);
+      }
       steering.rotation.y=(z>0?p.wheelSteer||0:0)+bend*.068*Math.sign(steering.position.x);
       steering.rotation.z=bend*.22*Math.sign(steering.position.x);
-      steering.position.y-=bend*.035;
+      const squeeze=inRoom?0:cl(((corner?.load||0)-2800)/358000,-.005,.018);
+      steering.scale.y=1-squeeze;
+      steering.scale.x=1+squeeze*.55;
+      if(rotor)rotor.emissiveIntensity=approach(rotor.emissiveIntensity,cl(((corner?.heat||0)-.32)*1.7)**2*2.1,5,dt);
     });
     let originalFinish = page === "garage" && stock;
-    g.styleCar(originalFinish ? baseStyle() : style(model), p, t);
+    g.styleCar(originalFinish ? baseStyle() : style(model), p,t,dt);
     if (originalFinish) g.paint.color.set(cars[model][8]).convertSRGBToLinear();
     if (inRoom) {
+      followRig.initialized=false;
       if (soundRunning) audioGate(false);
       renderStudio(t, dt, g);
       return;
     }
+    S.fog.far*=budget.load>=6?.82:budget.load>=4?.93:1;
+    streamDistricts(p,t);
     landscape(t, p);
     if (g.parent !== S) {
       S.add(g);
       g.traverse((o) => {
-        if (o.material?.envMap) o.material.envMap = cube.texture;
+        if (o.material?.envMap) o.material.envMap = probeReader.texture;
       });
       fresh = true;
       roomReady = false;
@@ -5021,20 +5462,25 @@ c=mix(c,vec3(dot(c,vec3(.2126,.7152,.0722))),.043);c=pow(max(c,vec3(0.)),vec3(.4
       aim.copy(base).add(V(0,.9,0));cock=hood=false;
     }
     g.visible = !cock && !hood;
-    cam.position.lerp(
-      dest,
-      fresh || cock || hood || localLook || camera === 6
-        ? 1
-        : 1 - Math.exp(-dt * 12 * save.follow),
-    );
-    if (!cock && !hood && page !== "photo" && (drive || page === "replay")) {
+    const attached=cock||hood||localLook||drive&&camera===6;
+    if(drive&&!attached&&!intro&&!lookAround.active){
+      const motion=deviceBudget.reduced.matches?0:save.pro.shake;
+      dest.addScaledVector(f,-cl((p.ax||0)*.026,-.3,.28)*motion);
+      dest.addScaledVector(right,cl((p.ay||0)*.026,-.36,.36)*motion);
+      dest.y+=motion*(cl(-(p.ax||0)*.009,-.08,.15)+.32*(p.heave||0));
+      aim.y+=cl((p.ax||0)*.008,-.09,.09)*motion;
+    }
+    if(cock)dest.y+=cl((p.heave||0)*.29,-.045,.039);
+    dampRig(p,base,dest,aim,dt,attached,fresh||followRig.attached&&!attached||page==="photo"&&pendingCapture);
+    followRig.attached=attached;
+    if(!attached && (drive || page==="replay" || finale || page==="photo")) {
       let span = cam.position.distanceTo(base);
       for (let j = 2.55; j < span; j += 0.48) {
         let k = j / span,
           x = mix(base.x, cam.position.x, k),
           z = mix(base.z, cam.position.z, k),
           y = mix(base.y + 1.35, cam.position.y, k);
-        let obstacle = (solids[key(x, z)] || []).some(
+        let obstacle = y<land(x,z)+.31 || (solids[key(x, z)] || []).some(
           (o) =>
             abs(o.x - x) < o.w + 0.25 &&
             abs(o.z - z) < o.d + 0.25 &&
@@ -5061,16 +5507,18 @@ c=mix(c,vec3(dot(c,vec3(.2126,.7152,.0722))),.043);c=pow(max(c,vec3(0.)),vec3(.4
       cam.position.y,
       land(cam.position.x, cam.position.z) + 0.55,
     );
-    if (drive || (finale && p.hit>0)) {
-      cam.position.y +=
-        save.pro.shake * p.hit * (rand() - 0.5) * 0.6 +
-        sin(t * 36) * cl(abs(p.v) / 80) * (p.road ? 0.006 : 0.035);
-      if (p.hit > 0.45) {
-        cam.position.addScaledVector(right, save.pro.shake * p.hit * 0.68);
-        cam.position.y += save.pro.shake * p.hit * 0.42;
-      }
+    if((drive||finale)&&!deviceBudget.reduced.matches){
+      const intensity=save.pro.shake*(p.hit||0);
+      cam.position.y+=intensity*(.091*sin(t*77)+.046*sin(t*141)+.1)
+        +save.pro.shake*sin(t*36)*cl(abs(p.v)/80)*(p.road?.003:.025);
+      cam.position.addScaledVector(right,intensity*.128*sin(t*58));
     }
+    followRig.rotation.copy(cam.quaternion);
     cam.lookAt(aim);
+    if(!followRig.snap&&!lookAround.active){
+      followRig.desired.copy(cam.quaternion);
+      cam.quaternion.copy(followRig.rotation).slerp(followRig.desired,1-Math.exp(-dt*cl(28*save.follow,17,48)));
+    }
     cam.aspect = innerWidth / innerHeight;
     cam.fov = mix(
       cam.fov,
@@ -5081,7 +5529,7 @@ c=mix(c,vec3(dot(c,vec3(.2126,.7152,.0722))),.043);c=pow(max(c,vec3(0.)),vec3(.4
           : intro
             ? 44
             : save.pro.fov + abs(p.v) * 0.15 + (p.boost ? 4 : 0),
-      fresh ? 1 : cl(dt * 5),
+      fresh ? 1 : -Math.expm1(-dt*6.5),
     );
     if (page === "photo") cam.fov = lens.fov;
     cam.updateProjectionMatrix();
@@ -5095,7 +5543,7 @@ c=mix(c,vec3(dot(c,vec3(.2126,.7152,.0722))),.043);c=pow(max(c,vec3(0.)),vec3(.4
       l.target.position.copy(base).addScaledVector(f, 33);
       l.color.set([0xfff7e5, 0xcfe9ff, 0xffd194][style(model).beams || 0]);
       let failed=p.dents?.some(d=>d.v>1.5 && d.force>.58 && (i===0?d.u<=.18:d.u>=-.18));
-      l.intensity=headlights()&&!failed?6.2:0;
+      l.intensity=approach(l.intensity,headlights()&&!failed?6.2:0,16,dt);
     });
     placeTraffic(p, dt);
     environmentFrame(game, p, dt, t, wet);
@@ -5127,14 +5575,11 @@ c=mix(c,vec3(dot(c,vec3(.2126,.7152,.0722))),.043);c=pow(max(c,vec3(0.)),vec3(.4
     rain.material.opacity = cl(
       skyWet + skyState.ice * 0.85 + skyState.dust * 0.32,
     );
-    rainGeo.setDrawRange(0, [420, 1100, 1800][save.pro.particles]);
+    rainGeo.setDrawRange(0,Math.floor([420,1100,1800][save.pro.particles]*(1-budget.load*.078)));
     rain.position.copy(cam.position);
-    if (rain.visible) {
-      for (let i = 1; i < rainPos.length; i += 3) {
-        rainPos[i] -= dt * (skyState.ice + skyState.dust > 0.2 ? 4 : 24);
-        if (rainPos[i] < -30) rainPos[i] += 60;
-      }
-      rainGeo.attributes.position.needsUpdate = true;
+    if(rain.visible){
+      weatherMotion.value=(weatherMotion.value+dt*(skyState.ice+skyState.dust>.2?4:24))%60;
+      weatherWind.value=(weatherWind.value+dt*(.8+skyState.dust*13+skyState.storm*3))%60;
     }
     for (let o of debris)
       if (o.vel) {
@@ -5145,68 +5590,29 @@ c=mix(c,vec3(dot(c,vec3(.2126,.7152,.0722))),.043);c=pow(max(c,vec3(0.)),vec3(.4
         if (o.position.y < p.y - 2) o.visible = false;
         else o.visible = true;
       }
-    if (
-      (fresh ||
-        lastLight !== weather + time * 10 ||
-        (gfx.reflect > 0 && t - lastCapture > [99, 12, 6, 3][gfx.reflect])) &&
-      gfx.reflect > 0
-    ) {
-      lastLight = weather + time * 10;
-      lastCapture = t;
-      g.visible = false;
-      capture.position.copy(base);
-      capture.position.y += 2;
-      let oldShadow = R.shadowMap.autoUpdate;
-      R.shadowMap.autoUpdate = false;
-      let hidden = [];
-      for (let b of batches)
-        if (
-          b.o.visible &&
-          (hypot(b.x - p.x, b.z - p.z) > 300 || b.geo === foliage)
-        ) {
-          b.o.visible = false;
-          hidden.push(b.o);
-        }
-      let oldTone = R.toneMapping;
-      R.toneMapping = T.NoToneMapping;
-      let envs = [...Object.values(mats), ocean.material];
-      envs.forEach((m) => (m.envMap = null));
-      for (let o of [...trafficModels, ...trucks, ...buses, ...autos, ...bikes, patrol]) {
-        o.wasVisible = o.visible;
-        o.visible = false;
-      }
-      dome.position.copy(capture.position);
-      let tempVis = [];
-      for (let b of terrainTiles) {
-        if (b.o.visible && hypot(b.x - p.x, b.z - p.z) > 410) {
-          tempVis.push(b.o);
-          b.o.visible = false;
-        }
-      }
-      capture.update(R, S);
-      tempVis.forEach((o) => (o.visible = true));
-      hidden.forEach((o) => (o.visible = true));
-      R.shadowMap.autoUpdate = oldShadow;
-      dome.position.copy(cam.position);
-      envs.forEach((m) => (m.envMap = cube.texture));
-      R.toneMapping = oldTone;
-      for (let o of [...trafficModels, ...trucks, ...buses, ...autos, ...bikes, patrol])
-        o.visible = o.wasVisible;
-      g.visible = !cock && !hood;
-      fresh = false;
-    }
-    if (!gfx.reflect) fresh = false;
-    driveAudio(p, t, dt);
+    refreshProbe(p,t,g,base,cock,hood);
+    fresh=false;
     marks(p, game);
+    setShadowBudget(t,p);
     cull(cam, false);
+    if(save.pro.stats&&drive&&budget.monitorTime+dt>=.5){
+      let count=0;
+      S.traverseVisible(o=>{if(o.isMesh||o.isPoints||o.isSprite)count+=o.isInstancedMesh?o.count:1});
+      budget.active=count;
+      budget.particles=(rain.visible?rainGeo.drawRange.count:0)+debris.filter(o=>o.visible).length+smokeAge.reduce((s,a)=>s+Number(a>0),0);
+    }
     present(
       p,
       menu || page === "replay" || page === "photo" || finale || intro,
     );
+    R.shadowMap.autoUpdate=true;
     if (cock) cockpitPass(p, t);
     if (drive && save.mirror && !touchOn() && !save.pro.hideHud) rear(p, f, g, t);
   }
   function dispose() {
+    stopTiles();clearCounters();
+    if(A?.others)for(let ch of A.others)ch.a=null;
+    smallAudioList.length=0;
     reliefCache=null;
     terrainTiles.forEach((b) => b.base.dispose());
     mQuad.geometry.dispose();
@@ -5216,20 +5622,31 @@ c=mix(c,vec3(dot(c,vec3(.2126,.7152,.0722))),.043);c=pow(max(c,vec3(0.)),vec3(.4
     screenMat.dispose();
     screenQuad.geometry.dispose();
     let all = new Set();
+    for(let asset of geoMaterials)all.add(asset);
+    for(let tex of regionTextures)all.add(tex);
+    for(let c of residentCells)detachCell(c);
+    pendingCells.length=0;packedCells.length=0;
+    R.renderLists.dispose();
+    all.add(glitter);all.add(flake);
     for (let root of [S, room, cabScene])
       root?.traverse((o) => {
         if (o.geometry) all.add(o.geometry);
         if (o.material) {
           all.add(o.material);
-          for (let m of Object.values(o.material)) if (m?.isTexture) all.add(m);
+          for (let m of Object.values(o.material)) if (m?.isTexture&&!m.isRenderTargetTexture&&m!==cube.texture&&m!==studioCube?.texture&&m!==probeReader.texture) all.add(m);
         }
         if (o.isInstancedMesh) o.dispose?.();
         o.shadow?.map?.dispose();
       });
     studioCube?.dispose();
     all.forEach((m) => m.dispose());
+    if(probeReader!==cube)probeReader.dispose();if(probeWriter&&probeWriter!==cube)probeWriter.dispose();
+    cameraSlotsClear();
     cube.dispose();
     sun.shadow.map?.dispose();
   }
+  function cameraSlotsClear(){occupants.clear();trafficList.length=0;probeMats.length=0;probeModels.length=0}
   return { frame, dispose, sparks, cam, S };
 }
+
+;
